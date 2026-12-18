@@ -25,7 +25,7 @@
 - `scripts/mech_mesh.gd` 모서리 깎인 장갑판 메시
 - `scripts/brain.gd` AI. `reaction` 반응 시간, `read` 막을 확률
 - `scripts/torn_part.gd` 떨어진 부품, `scripts/fx.gd` 히트스톱/흔들림/불꽃/소리, `scripts/hud.gd` UI, `scripts/arena.gd` 배경
-- 외부 에셋 없음. 모델은 코드로, 소리는 합성한 WAV
+- 외부 에셋은 한글 글꼴(`fonts/`, Noto Sans KR 부분 글꼴, OFL) 하나뿐. 모델은 코드로, 소리는 합성한 WAV
 
 ## 알아둘 것
 - 로봇 정면은 **+Z**, 로봇의 왼쪽이 **+X**
@@ -33,6 +33,10 @@
 - `Engine.time_scale`로 히트스톱을 건다. 카메라와 UI는 `delta / time_scale`로 움직인다
 - `state`: free attack grab wrench held stun dash ko
 - GDScript 딕셔너리에서 `a = 1`과 `"a": 1` 표기를 한 중괄호 안에 섞으면 파싱 오류가 난다
+
+## 배포
+- `main`에 푸시하면 `.github/workflows/build.yml`이 웹 빌드를 https://lastgamer05.github.io/mech_brawl/ 에, 윈도우 빌드를 Releases의 `latest`에 올린다
+- 웹은 Compatibility 렌더러라 그림이 조금 다르다(SSR 없음). 시스템 글꼴도 못 읽어서 `fonts/`의 글꼴을 쓴다
 
 ## 확인 방법 (`godot`은 설치된 실행 파일 경로로 바꾼다)
 - 오류 검사: `godot --headless --import --path .`

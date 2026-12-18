@@ -3,7 +3,7 @@ extends CanvasLayer
 
 var root: Control
 var game
-var bold: SystemFont
+var bold: Font
 var white: ColorRect
 var noise: ColorRect
 var msg: Label
@@ -15,9 +15,13 @@ var warn := 0.0
 var lag := [100.0, 100.0]
 
 func _ready() -> void:
-	bold = SystemFont.new()
-	bold.font_names = PackedStringArray(["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR"])
-	bold.font_weight = 800
+	if OS.has_feature("web") or "--webfont" in OS.get_cmdline_user_args(): # 브라우저는 시스템 글꼴을 못 읽는다
+		bold = load("res://fonts/NotoSansKR-Subset.ttf")
+	else:
+		var sys := SystemFont.new()
+		sys.font_names = PackedStringArray(["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR"])
+		sys.font_weight = 800
+		bold = sys
 	noise = ColorRect.new() # 머리를 잃으면 화면이 지직거린다
 	noise.set_anchors_preset(Control.PRESET_FULL_RECT)
 	noise.mouse_filter = Control.MOUSE_FILTER_IGNORE
