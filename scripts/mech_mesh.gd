@@ -67,3 +67,43 @@ static func tube(r: float, h: float, r2 := -1.0, seg := 20) -> CylinderMesh:
 	m.radial_segments = seg
 	m.rings = 1
 	return m
+
+## 여러 메시를 한 덩어리로 모아 드로우콜을 줄인다. 모양과 법선은 그대로 두고 좌표만 옮긴다.
+class Batch:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	var idx := PackedInt32Array()
+
+	## kind는 버텍스 색 G에 적힌다(armor.gdshader가 재질을 고르는 번호). R은 원래 메시의 모서리 닳음 값.
+	func add(mesh: Mesh, at: Transform3D, kind := 0.0) -> void:
+		var a := mesh.surface_get_arrays(0)
+		var from := v.size()
+		var vs: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		v.append_array(at * vs)
+		n.append_array(Transform3D(at.basis, Vector3.ZERO) * (a[Mesh.ARRAY_NORMAL] as PackedVector3Array))
+		var has_wear: bool = a[Mesh.ARRAY_COLOR] != null
+		for i in vs.size(): c.append(Color(a[Mesh.ARRAY_COLOR][i].r if has_wear else 0.0, kind, 0.0))
+		if a[Mesh.ARRAY_INDEX] == null:
+			for i in vs.size(): idx.append(from + i)
+		else:
+			for i in a[Mesh.ARRAY_INDEX]: idx.append(from + i)
+
+	## 색 칠한 상자. paint(점, 법선) -> Color
+	func add_box(size: Vector3, at: Transform3D, paint: Callable) -> void:
+		var b := BoxMesh.new()
+		b.size = size
+		var from := v.size()
+		add(b, at)
+		for i in range(from, v.size()): c[i] = paint.call(v[i], n[i])
+
+	func commit() -> ArrayMesh:
+		var a := []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = v
+		a[Mesh.ARRAY_NORMAL] = n
+		a[Mesh.ARRAY_COLOR] = c
+		a[Mesh.ARRAY_INDEX] = idx
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		return m

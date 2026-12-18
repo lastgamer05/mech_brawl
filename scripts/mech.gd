@@ -245,8 +245,8 @@ func _make_materials() -> void:
 	m_main.shader = load("res://shaders/armor.gdshader")
 	m_sub = m_main.duplicate()
 	m_frame = StandardMaterial3D.new()
-	m_frame.albedo_color = Color(0.055, 0.058, 0.065)
-	m_frame.metallic = 0.8
+	m_frame.albedo_color = Color(0.10, 0.105, 0.12)
+	m_frame.metallic = 0.5
 	m_frame.roughness = 0.45
 	m_steel = StandardMaterial3D.new()
 	m_steel.albedo_color = Color(0.62, 0.62, 0.64)
@@ -264,12 +264,23 @@ func _repaint() -> void: # export 값이 바뀔 때마다 다시 칠한다
 	m_sub.set_shader_parameter("paint", paint_sub)
 	m_main.set_shader_parameter("wear", wear)
 	m_sub.set_shader_parameter("wear", wear)
+	m_main.set_shader_parameter("paint2", paint_sub)
+	m_sub.set_shader_parameter("paint2", paint_sub)
+	# 윤곽 빛은 눈 색을 섞어서 두 로봇이 서로 다르게 빛나게 한다
+	for m in [m_main, m_sub]: m.set_shader_parameter("rim", glow.lerp(Color(0.70, 0.84, 1.0), 0.65))
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility": # Forward+는 어두운 쪽이 더 밝게 나온다
+		for m in [m_main, m_sub]: m.set_shader_parameter("rim_power", 0.22)
 	m_glow.albedo_color = glow * 0.4
 	m_glow.emission = glow
 	m_barrier.set_shader_parameter("tint", glow)
 	if core_light: core_light.light_color = glow
 
 # ---------------------------------------------------------------- 조립
+# 작은 판 수백 개를 부위마다 두 메시(장갑, 발광)로 합친다. 합친 메시는 로봇끼리 나눠 쓴다.
+# 장갑 메시는 부위 노드의 직계 자식이고 material_override가 m_main이다(fighter.gd의 show_harm이 여기에 harm을 넣는다).
+static var _baked := {}          # 부위 이름 -> [장갑 메시, 발광 메시]
+var _batch := {}                 # 부위 노드 -> [장갑 Batch, 발광 Batch]
+
 func _part(n: String) -> Node3D:
 	var x := Node3D.new()
 	x.name = n
@@ -287,11 +298,17 @@ func _add(to: Node3D, mesh: Mesh, mat: Material, pos: Vector3, deg := Vector3.ZE
 	to.add_child(m)
 	return m
 
-func _box(to: Node3D, mat: Material, size: Vector3, pos: Vector3, deg := Vector3.ZERO, bev := 0.04, taper := Vector2.ONE, shift := Vector2.ZERO) -> MeshInstance3D:
-	return _add(to, MechMesh.plate(size, bev, taper, shift), mat, pos, deg)
+func _merge(to: Node3D, mesh: Mesh, mat: Material, pos: Vector3, deg: Vector3) -> void:
+	if not _batch.has(to): _batch[to] = [MechMesh.Batch.new(), MechMesh.Batch.new()]
+	var at := Transform3D(Basis.from_euler(deg * PI / 180.0), pos)
+	if mat == m_glow: _batch[to][1].add(mesh, at)
+	else: _batch[to][0].add(mesh, at, [m_main, m_sub, m_frame, m_steel].find(mat) / 3.0)
 
-func _rod(to: Node3D, mat: Material, r: float, h: float, pos: Vector3, deg := Vector3.ZERO, r2 := -1.0, seg := 20) -> MeshInstance3D:
-	return _add(to, MechMesh.tube(r, h, r2, seg), mat, pos, deg)
+func _box(to: Node3D, mat: Material, size: Vector3, pos: Vector3, deg := Vector3.ZERO, bev := 0.04, taper := Vector2.ONE, shift := Vector2.ZERO) -> void:
+	if _baked.is_empty(): _merge(to, MechMesh.plate(size, bev, taper, shift), mat, pos, deg)
+
+func _rod(to: Node3D, mat: Material, r: float, h: float, pos: Vector3, deg := Vector3.ZERO, r2 := -1.0, seg := 20) -> void:
+	if _baked.is_empty(): _merge(to, MechMesh.tube(r, h, r2, seg), mat, pos, deg)
 
 func _joint(to: Node3D, r: float, w: float, pos: Vector3) -> void:
 	# 관절: 짙은 원통 + 밝은 축 + 안쪽 홈
@@ -306,6 +323,14 @@ func _build() -> void:
 	for s in [1, -1]:
 		_build_arm(s, "l" if s > 0 else "r")
 		_build_leg(s, "l" if s > 0 else "r")
+	if _baked.is_empty():
+		var made := {}
+		for x in _batch: made[String(x.name)] = _batch[x].map(func(b): return b.commit() if b.v.size() else null)
+		_baked = made
+		_batch.clear()
+	for k in _baked:
+		if _baked[k][0]: _add(part[k], _baked[k][0], m_main, Vector3.ZERO)
+		if _baked[k][1]: _add(part[k], _baked[k][1], m_glow, Vector3.ZERO).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _build_hips() -> void:
 	var h := _part("hips")
@@ -354,7 +379,7 @@ func _build_chest() -> void:
 		_box(c, m_main, Vector3(0.42, 0.72, 0.34), Vector3(0.34 * s, 0.80, -0.56), Vector3(10, 0, 0), 0.06, Vector2(0.85, 0.8))
 		_rod(c, m_frame, 0.17, 0.26, Vector3(0.34 * s, 0.34, -0.66), Vector3(22, 0, 0), 0.12)
 		_rod(c, m_glow, 0.10, 0.27, Vector3(0.34 * s, 0.335, -0.665), Vector3(22, 0, 0))
-		var j := _rod(c, m_glow, 0.02, 0.7, Vector3(0.34 * s, -0.02, -0.84), Vector3(22, 0, 0), 0.10)
+		var j := _add(c, MechMesh.tube(0.02, 0.7, 0.10), m_glow, Vector3(0.34 * s, -0.02, -0.84), Vector3(22, 0, 0))
 		j.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		jets.append(j)
 		_rod(c, m_steel, 0.075, 0.62, Vector3(0.60 * s, 1.36, -0.50), Vector3(-16, 0, -10 * s))
