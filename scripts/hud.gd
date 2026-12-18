@@ -1,6 +1,14 @@
 class_name Hud
 extends CanvasLayer
 
+const RING := 128.0                  # 방향 원의 반지름
+const TELE_SPEED := 160.0            # 예고 화살이 원으로 다가오는 속도(픽셀/초). 거리가 곧 남은 시간이다
+const COL_LIGHT := Color(1.0, 0.74, 0.16)
+const COL_HEAVY := Color(1.0, 0.16, 0.10)
+const COL_BLOCK := Color(0.35, 1.0, 0.88)
+const COL_GRAB := Color(0.93, 0.38, 1.0)
+const POP_TIME := 0.38
+
 var root: Control
 var game
 var bold: Font
@@ -13,6 +21,8 @@ var _msg_t := 0.0
 var show_ring := true
 var warn := 0.0
 var lag := [100.0, 100.0]
+var _clock := 0.0
+var _pops: Array[Dictionary] = []    # 잠깐 떴다 사라지는 막음, 타격 표시
 
 func _ready() -> void:
 	if OS.has_feature("web") or "--webfont" in OS.get_cmdline_user_args(): # 브라우저는 시스템 글꼴을 못 읽는다
@@ -67,6 +77,9 @@ func say(t: String, s := "", col := Color.WHITE, sec := 1.0) -> void:
 func flash_white(a: float) -> void: white.color.a = a
 
 func tick(dt: float) -> void:
+	_clock += dt
+	for p in _pops: p.t += dt
+	while _pops.size() and _pops[0].t >= POP_TIME: _pops.pop_front()
 	white.color.a = move_toward(white.color.a, 0.0, dt * 5.0)
 	_msg_t -= dt
 	if _msg_t <= 0.0: msg.text = ""; sub.text = ""
@@ -85,21 +98,19 @@ func _draw() -> void:
 	var foe: Fighter = game.foe
 	var c: Vector2 = game.cam.unproject_position(foe.global_position + Vector3(0, 3.0, 0)) * (root.size / Vector2(get_viewport().get_visible_rect().size))
 	if show_ring:
-		var r := 128.0
-		root.draw_arc(c, r, 0, TAU, 72, Color(1, 1, 1, 0.13), 2.0, true)
+		root.draw_arc(c, RING, 0, TAU, 72, Color(1, 1, 1, 0.2), 2.0, true)
 		# 내 방향: 이쪽을 막고, 이쪽을 때린다
 		var can := me.guard_arm(me.aim) != ""
-		_wedge(c, r, me.aim, Fighter.GUARD_WIDTH, Color(0.3, 0.95, 0.82, 0.9) if can else Color(0.6, 0.6, 0.6, 0.45), 6.0)
-		var d := Vector2(cos(deg_to_rad(me.aim)), -sin(deg_to_rad(me.aim)))
-		root.draw_line(c + d * (r - 16), c + d * (r + 12), Color(1, 1, 1, 0.95), 4.0, true)
+		_wedge(c, RING, me.aim, Fighter.GUARD_WIDTH, Color(0, 0, 0, 0.45), 12.0)
+		_wedge(c, RING, me.aim, Fighter.GUARD_WIDTH, Color(0.3, 0.95, 0.82, 0.9) if can else Color(0.6, 0.6, 0.6, 0.45), 7.0)
+		var d := _out(me.aim)
+		root.draw_line(c + d * (RING - 16), c + d * (RING + 12), Color(1, 1, 1, 0.95), 4.0, true)
 		# 지금 겨눈 부위를 뜯을 수 있으면 알려준다
 		var z := Fighter.zone(Fighter.mirror(me.aim))
-		if foe.tearable(z) and foe.state != "held":
-			_text(c + d * (r + 46), "E 뜯기", 22, Color(1.0, 0.75, 0.2))
-	if foe.state == "attack" and not foe.has_meta("spent"):
-		if not me.gone.has("head") or int(Time.get_ticks_msec() / 90) % 3 == 0:
-			_wedge(c, 152.0, Fighter.mirror(foe.swing_aim), 24.0, Color(1.0, 0.18, 0.10, 0.95), 14.0 if foe.heavy else 8.0)
-	if foe.state == "grab": _text(c + Vector2(0, -175), "잡기!", 26, Color(1.0, 0.75, 0.2))
+		if foe.tearable(z) and not foe.state in ["held", "attack", "grab"]:
+			_text(c + d * (RING + 46), "E 뜯기", 22, Color(1.0, 0.75, 0.2))
+	_telegraph(c, me, foe)
+	for p in _pops: _draw_pop(c, p)
 	if me.state == "wrench" or me.state == "held":
 		var v: float = me.wrench if me.state == "wrench" else foe.wrench
 		var p := Vector2(w * 0.5, h * 0.74)
@@ -108,6 +119,126 @@ func _draw() -> void:
 		_text(p + Vector2(0, -14), "마우스를 바깥으로 확 당겨!" if me.state == "wrench" else "마우스를 마구 흔들어 버텨!", 24, Color.WHITE)
 	if me.club == null and me.state == "free" and game.nearest_arm(me.global_position, 2.6): _text(Vector2(w * 0.5, h * 0.80), "F 팔 줍기", 22, Color(0.9, 0.92, 0.95))
 	elif me.club: _text(Vector2(w * 0.5, h * 0.93), "팔 몽둥이  남은 횟수 %d   F 던지기" % me.club.uses, 18, Color(0.9, 0.92, 0.95))
+
+# ---------------------------------------------------------------- 공격 예고
+## 상대 동작에서 타격 순간까지 남은 시간. 이미 때렸거나 때리는 동작이 아니면 -1.
+func _time_to(f: Fighter, events: Array) -> float:
+	if not f.busy: return -1.0
+	var left := maxf(f._dur - f._t, 0.0)
+	if f._event in events: return left
+	for k in f._seq:
+		left += k[0]
+		if k[3] in events: return left
+	return -1.0
+
+func _telegraph(c: Vector2, me: Fighter, foe: Fighter) -> void:
+	if foe.state == "grab":
+		var left := _time_to(foe, ["grab"])
+		if left >= 0.0: _draw_grab(c, left)
+		return
+	if foe.state != "attack": return
+	var left := _time_to(foe, ["strike", "throw"])
+	if left < 0.0: return
+	if me.gone.has("head") and int(_clock / 0.09) % 3 != 0: return # 머리를 잃으면 예고가 깜빡인다
+	var throwing := _time_to(foe, ["throw"]) >= 0.0
+	# 던지기는 놓는 순간의 조준으로 날아오고, 막는 쪽에는 강공격으로 친다
+	var inc := Fighter.mirror(foe.aim if throwing else foe.swing_aim)
+	_draw_attack(c, inc, left, foe.heavy or throwing, me.guard_arm(inc) != "")
+	if me.state == "free" and Fighter.diff(me.aim, inc) <= Fighter.GUARD_WIDTH and me.guard_arm(inc) == "":
+		_text(c + _out(inc) * (RING - 44) + Vector2(0, 8), "막을 팔 없음", 20, Color(1.0, 0.6, 0.5))
+
+## 들어오는 방향에서 원으로 날아드는 화살. 끝이 원에 닿는 순간 맞는다.
+## 약공격은 작은 화살 하나, 강공격은 큰 화살에 꺾쇠 두 줄. 막을 수 있으면 속이 비고 방패가 선다.
+func _draw_attack(c: Vector2, inc: float, left: float, strong: bool, blocked: bool) -> void:
+	var base := COL_HEAVY if strong else COL_LIGHT
+	var col := COL_BLOCK if blocked else base
+	var size := 1.1 if strong else 0.8
+	var tip := RING + 10.0 + left * TELE_SPEED
+	if not blocked: # 맞을 자리를 원 위에 짚어 준다
+		_wedge(c, RING, inc, 22.0 if strong else 13.0, Color(0, 0, 0, 0.6), 20.0 if strong else 14.0)
+		_wedge(c, RING, inc, 21.0 if strong else 12.0, col, 13.0 if strong else 8.0)
+	# 화살이 지나올 길. 짧아질수록 곧 맞는다
+	root.draw_colored_polygon(_shape(c, inc, 0.0, 1.0, [Vector2(RING + 8.0, 9), Vector2(tip + 20.0, 24 * size), Vector2(tip + 20.0, -24 * size), Vector2(RING + 8.0, -9)]), Color(col, 0.38))
+	var head := _shape(c, inc, tip, size, [Vector2(0, 0), Vector2(66, 54), Vector2(50, 0), Vector2(66, -54)])
+	_plate(head, col, not blocked, 5.0 if strong else 3.5)
+	if strong:
+		for i in 2:
+			var x := tip + 26.0 + i * 24.0
+			_plate(_shape(c, inc, x, size, [Vector2(35, 0), Vector2(50, 50 - i * 9), Vector2(64, 50 - i * 9), Vector2(49, 0), Vector2(64, i * 9 - 50), Vector2(50, i * 9 - 50)]), col, not blocked, 4.0)
+	if blocked:
+		_draw_shield(c, inc, RING, 1.15 if strong else 0.95, 1.0)
+		_text(c + _out(inc) * (RING - 48) + Vector2(0, 9), "막는 중", 24, COL_BLOCK)
+
+## 잡기는 방향이 아니라 양옆에서 조여 오는 집게로 보여 준다. 막기로는 못 막는다.
+func _draw_grab(c: Vector2, left: float) -> void:
+	var r := RING + 14.0 + left * TELE_SPEED * 1.5
+	for s in [0.0, 180.0]:
+		_wedge(c, r, s, 46.0, Color(0, 0, 0, 0.7), 26.0)
+		_wedge(c, r, s, 45.0, COL_GRAB, 18.0)
+		for k in [-44.0, -15.0, 15.0, 44.0]: # 안쪽을 향한 이빨
+			_plate(_shape(c, s + k, r - 34.0, 1.0, [Vector2(0, 0), Vector2(30, 13), Vector2(30, -13)]), COL_GRAB, true, 3.0)
+	_text(c + Vector2(0, -RING - 46), "잡기!", 40, COL_GRAB)
+	_text(c + Vector2(0, -RING - 18), "못 막는다  스페이스로 피하기", 22, Color.WHITE)
+
+# ---------------------------------------------------------------- 막음, 타격 표시
+## 원 위 angle 방향에 방패가 번쩍인다. angle은 사용자 화면 기준(오른쪽 0, 위 90).
+func block_pop(angle: float, strong: bool) -> void:
+	_pops.append({block = true, angle = angle, strong = strong, mine = false, t = 0.0})
+
+## 원 위 angle 방향에 타격 자국이 터진다. mine이 true면 내가 맞은 것이다.
+func hit_pop(angle: float, strong: bool, mine: bool) -> void:
+	_pops.append({block = false, angle = angle, strong = strong, mine = mine, t = 0.0})
+
+func _draw_pop(c: Vector2, p: Dictionary) -> void:
+	var u := clampf(p.t / POP_TIME, 0.0, 1.0)
+	var grow := 1.0 - pow(1.0 - u, 3.0)
+	var fade := 1.0 - u * u
+	var big := 1.35 if p.strong else 1.0
+	if p.block:
+		_draw_shield(c, p.angle, RING + 10.0 * grow, big * (1.0 + 0.35 * grow), fade)
+		_wedge(c, RING + 20.0 + 60.0 * grow * big, p.angle, 34.0, Color(COL_BLOCK, fade * 0.8), 8.0 * (1.0 - u) + 1.0)
+		return
+	var col := Color(1.0, 0.14, 0.08, fade) if p.mine else Color(1.0, 0.93, 0.62, fade)
+	var at := c + _out(p.angle) * RING
+	var burst := PackedVector2Array()
+	for i in 16: # 뾰족한 별
+		var r := (58.0 if i % 2 == 0 else 22.0) * big * (0.55 + 0.6 * grow)
+		burst.append(at + _out(p.angle + i * 22.5) * r)
+	_plate(burst, col, true, 4.0)
+	if p.mine: # 내가 맞으면 안쪽으로 파고드는 금을 덧그린다
+		_wedge(c, RING - 18.0, p.angle, 40.0, col, 12.0 * (1.0 - u) + 2.0)
+		for k in [-24.0, 0.0, 24.0]:
+			root.draw_line(c + _out(p.angle + k) * (RING - 26.0), c + _out(p.angle + k) * (RING - 26.0 - 55.0 * grow * big), col, 6.0, true)
+
+# ---------------------------------------------------------------- 그리기 도구
+func _out(a: float) -> Vector2: return Vector2(cos(deg_to_rad(a)), -sin(deg_to_rad(a)))
+
+## 원 중심에서 a 방향으로 dist만큼 나간 곳에 도형을 놓는다. 점의 x는 바깥쪽, y는 옆쪽.
+func _shape(c: Vector2, a: float, dist: float, scale: float, pts: Array) -> PackedVector2Array:
+	var d := _out(a)
+	var n := d.orthogonal()
+	var out := PackedVector2Array()
+	for p in pts: out.append(c + d * (dist + p.x * scale) + n * p.y * scale)
+	return out
+
+## 어두운 테두리를 두른 판. filled가 false면 속이 빈 윤곽만 남는다.
+func _plate(pts: PackedVector2Array, col: Color, filled: bool, edge: float) -> void:
+	var line := pts.duplicate()
+	line.append(pts[0])
+	line.append(pts[1]) # 이음매가 벌어지지 않게 한 변을 겹친다
+	root.draw_polyline(line, Color(0, 0, 0, 0.8 * col.a), edge * 2.0 + 3.0, true)
+	if filled:
+		root.draw_colored_polygon(pts, col)
+		root.draw_polyline(line, Color(col.lerp(Color.WHITE, 0.6), col.a), edge * 0.6, true)
+	else:
+		root.draw_colored_polygon(pts, Color(0.02, 0.10, 0.10, 0.6 * col.a))
+		root.draw_polyline(line, col, edge, true)
+
+func _draw_shield(c: Vector2, a: float, r: float, size: float, alpha: float) -> void:
+	var half := 20.0 * size
+	_wedge(c, r, a, half + 2.0, Color(0, 0, 0, 0.7 * alpha), 30.0 * size)
+	_wedge(c, r, a, half, Color(COL_BLOCK, alpha), 22.0 * size)
+	_wedge(c, r + 5.0 * size, a, half - 3.0, Color(1, 1, 1, alpha), 6.0 * size)
 
 func _text(p: Vector2, t: String, s: int, c: Color) -> void:
 	var o := p - Vector2(200, 0)
