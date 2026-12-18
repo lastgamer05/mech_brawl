@@ -27,6 +27,7 @@ func _ready() -> void:
 	me = _make(Vector3(0, 0, -3.2), 0.0, Color(0.66, 0.25, 0.04), Color(0.72, 0.68, 0.58), Color(0.25, 0.95, 0.80))
 	foe = _make(Vector3(0, 0, 3.2), PI, Color(0.13, 0.14, 0.165), Color(0.72, 0.74, 0.08), Color(1.0, 0.16, 0.10))
 	me.foe = foe
+	me.near_cam = true
 	foe.foe = me
 	brain = Brain.new()
 	brain.me = foe
@@ -34,6 +35,7 @@ func _ready() -> void:
 	cam = Camera3D.new()
 	add_child(cam)
 	fx = Fx.new()
+	fx.cam = cam
 	add_child(fx)
 	hud = Hud.new()
 	hud.game = self
@@ -124,8 +126,13 @@ func _on_strike(a: Fighter) -> void:
 		fx.sound("whoosh", 0.7, 2)
 		return
 	fx.sound("whoosh", 0.75 if a.heavy else 1.15, -2)
-	if a.dist() > a.reach() or d.state == "ko": return
+	if d.state == "ko": return
+	if a.dist() > a.reach():
+		a.whiff()
+		return
 	if d.state == "dash":
+		a.whiff()
+		d.ghost.miss()           # 피한 몸의 잔상이 하얗게 남는다
 		hud.say("회피!" if d == me else "피했다", "", Color(0.7, 0.9, 1.0), 0.5)
 		return
 	var v: Dictionary = (HEAVY if a.heavy else LIGHT).duplicate()
@@ -146,34 +153,48 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	var z := Fighter.zone(inc)
 	var dir := a.global_basis.z
 	var arm := d.guard_arm(inc)
+	var seen := inc if d == me else aim     # 내 화면에서 본 각도
 	if arm != "":
 		# 막았다. 하지만 막은 팔은 조금씩 망가진다
-		var at: Vector3 = d.part["fist_" + arm].global_position + dir * -0.2
+		d.flash_part("arm_" + arm, d.glow.lerp(Color.WHITE, 0.35), 0.14)
 		_harm(d, "arm_" + arm, v.part * (0.45 if strong else 0.30), 0.0)
 		d.knock += dir * (5.0 if strong else 2.5)
-		if not strong: a.hurt(a.aim, 0.28, 2.0)
+		if d.state != "ko": d.brace(arm, inc, strong)
+		if not strong: a.bounce(0.28, 2.0)
+		else: a.rebound()
+		var side := Fighter._dir(inc)
+		var out := (d.global_basis * Vector3(side.x * 0.9, side.y * 0.6, 1.0)).normalized()
 		fx.sound("block", 0.85 if strong else 1.1, 0 if strong else -3)
-		fx.sparks(at, -dir + Vector3(0, 0.6, 0), d.glow.lerp(Color.WHITE, 0.4), 50, 11.0)
-		fx.flash(at, d.glow, 8.0)
-		fx.ring(at, dir, d.glow, 1.0, 0.2)
+		fx.block(d.global_position + d.global_basis * Vector3(side.x * 0.95, 3.35 + side.y * 0.95, 1.55), out, d.glow, strong)
 		fx.hitstop(0.08 if strong else 0.05)
-		fx.shake(0.45 if strong else 0.3)
+		fx.shake(0.35 if strong else 0.18)
+		_pop("block_pop", [seen, strong])
 		return
 	var missing := d.gone.has(z)
 	var at := d.anchor("core" if missing and not z.begins_with("leg") else z)
 	if missing: v.core *= 2.0    # 부위가 없으면 속살을 맞는다
-	d.hurt(inc, 0.52 if strong else 0.30, 7.5 if strong else 4.0)
-	d.hit_flash()
+	var travel := _travel(d, inc)
+	d.hurt(inc, 0.52 if strong else 0.30, 7.5 if strong else 4.0, 1.6 if strong else 1.0)
+	d.flash_part("core" if missing else z, Color(1.0, 0.93, 0.75), 0.16 if strong else 0.09)
 	fx.sound("hit", 0.85 if strong else 1.15, 3 if strong else 0)
-	fx.sparks(at, dir + Vector3(0, 0.35, 0), Color(1.0, 0.55, 0.18), 120 if strong else 60, 16.0 if strong else 12.0)
-	fx.flash(at, Color(1.0, 0.72, 0.4), 18.0 if strong else 10.0)
-	fx.ring(at, dir, Color(1.0, 0.7, 0.4), 1.6 if strong else 1.0, 0.22)
-	fx.debris(at, dir, d.m_main, 6 if strong else 2)
-	fx.hitstop(0.13 if strong else 0.07)
-	fx.shake(0.85 if strong else 0.5)
-	fx.punch = 6.0 if strong else 3.0
-	if strong: hud.flash_white(0.15)
+	fx.hit(at, travel, 1 if strong else 0)
+	fx.hitstop(0.13 if strong else 0.06)
+	fx.shake(0.75 if strong else 0.3)
+	fx.punch = 6.0 if strong else 2.0
+	fx.kick = travel * (0.45 if strong else 0.15)
+	if strong:
+		fx.debris(at, travel, d.m_main, 5)
+		hud.flash_white(0.10)
+	_pop("hit_pop", [seen, strong, d == me])
 	_harm(d, "" if missing else z, v.part, v.core)
+
+## 주먹이 지나가는 방향. 때린 쪽의 반대로, 조금은 뒤로
+func _travel(d: Fighter, inc: float) -> Vector3:
+	var s := Fighter._dir(inc)
+	return (d.global_basis * Vector3(-s.x, -s.y * 0.8, -0.45)).normalized()
+
+func _pop(what: String, args: Array) -> void: # UI 쪽 표시는 있으면 부른다
+	if hud.has_method(what): hud.callv(what, args)
 
 func _harm(d: Fighter, p: String, amount: float, core: float) -> void:
 	d.core = maxf(d.core - core, 0.0)
@@ -189,8 +210,8 @@ func _break_off(d: Fighter, p: String) -> void: # 너무 맞아서 저절로 떨
 	var t := d.lose(p)
 	if t: _spill(t, gt, d.global_basis * Vector3(randf_range(-2, 2), 5, -2.5))
 	fx.sound("break", 1.0, 2)
-	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 110, 14.0)
-	fx.smoke(at, 8)
+	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 26, 12.0)
+	fx.smoke(at, 6)
 	fx.hitstop(0.15)
 	var whose := "내 " if d == me else "상대 "
 	var label: String = {head = "머리", arm_l = "왼팔", arm_r = "오른팔", leg_l = "왼다리", leg_r = "오른다리"}[p]
@@ -219,7 +240,9 @@ func _on_grab(a: Fighter) -> void:
 	# 멀쩡한 부위면 방어를 풀고 밀쳐낸다
 	d.hurt(inc, 0.75, 5.0)
 	fx.sound("block", 0.65)
-	fx.sparks(d.anchor("core"), a.global_basis.z, Color(1, 0.8, 0.4), 40, 9.0)
+	d.flash_part("core", Color(0.98, 0.78, 0.22), 0.14)
+	fx.ring(d.anchor("core"), a.global_basis.z, Color(0.98, 0.78, 0.22), 1.3, 0.25)
+	fx.sparks(d.anchor("core"), a.global_basis.z, Color(1, 0.8, 0.4), 12, 9.0)
 	fx.hitstop(0.08)
 	fx.shake(0.4)
 	hud.say("방어 풀림!", "", Color(0.98, 0.78, 0.22), 0.6)
@@ -239,7 +262,7 @@ func _wrench_tick(a: Fighter, dt: float) -> void:
 	if _creak <= 0.0:
 		_creak = 0.22
 		fx.sound("creak", 0.8 + a.wrench * 0.7, -3)
-		fx.sparks(d.anchor(a.wrench_part), Vector3.UP, Color(1.0, 0.8, 0.4), 10 + int(a.wrench * 26), 7.0)
+		fx.sparks(d.anchor(a.wrench_part), Vector3.UP, Color(1.0, 0.8, 0.4), 4 + int(a.wrench * 12), 7.0, true)
 		fx.shake(0.12 + a.wrench * 0.2)
 	if a.wrench >= 1.0: _tear(a, d, a.wrench_part)
 	elif a.wrench_t <= 0.0:
@@ -258,23 +281,24 @@ func _tear(a: Fighter, d: Fighter, p: String) -> void:
 	var t := d.lose(p)
 	if p == "head" or a.club: _spill(t, gt, -dir * 2.0 + Vector3(0, 7, 0))
 	else: a.take(t)
-	d.hurt(Fighter.ZONES[p], 1.0, 9.0)
+	d.hurt(Fighter.ZONES[p], 1.0, 9.0, 2.0)
+	d.gush = 1.4
+	d.flash_part("core", Color(1.0, 0.85, 0.5), 0.12)
 	var s := -1.0 if a.club_hand == "r" else 1.0
 	a.play_seq([ # 뜯은 걸 치켜든다
-		[0.14, "out", Mech.pose({"hips": Vector3(0, 2.1, -0.35), "cr": Vector3(-0.3, 0.5 * s, 0), a.club_hand: Vector3(1.4 * s, 4.7, -0.2)}), ""],
-		[0.34, "io", Mech.pose({"hips": Vector3(0, 2.1, -0.3), "cr": Vector3(-0.2, 0.45 * s, 0), a.club_hand: Vector3(1.4 * s, 4.8, 0.1)}), ""]])
+		[0.14, "out", Mech.pose({"hips": Vector3(0, 2.2, -0.45), "cr": Vector3(-0.5, 0.6 * s, 0), a.club_hand: Vector3(1.5 * s, 4.1, 0.3)}), ""],
+		[0.34, "io", Mech.pose({"hips": Vector3(0, 2.1, -0.3), "cr": Vector3(-0.2, 0.45 * s, 0), a.club_hand: Vector3(1.5 * s, 4.2, 0.5)}), ""]])
 	fx.sound("tear", 1.0, 4)
-	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 200, 19.0)
-	fx.sparks(at, -dir, d.glow, 80, 12.0)
-	fx.flash(at, Color(1.0, 0.8, 0.5), 22.0)
-	fx.ring(at, dir, Color(1.0, 0.75, 0.4), 2.2, 0.3)
-	fx.debris(at, -dir * 0.5, d.m_main, 12)
-	fx.debris(at, -dir * 0.5, d.m_frame, 8)
-	fx.smoke(at, 10)
-	fx.hitstop(0.20)
+	var pull := (-dir * 0.4 + d.global_basis * Vector3(Fighter._dir(Fighter.ZONES[p]).x, 0.7, 0)).normalized()
+	fx.tear(at, pull, d.glow)
+	fx.debris(at, pull * 0.6, d.m_main, 9)
+	fx.debris(at, pull * 0.6, d.m_frame, 6)
+	fx.smoke(at, 8)
+	fx.kick = pull * 0.8
+	fx.hitstop(0.24)
 	fx.slowmo(0.75)
 	fx.shake(1.0)
-	fx.punch = 11.0
+	fx.punch = 13.0
 	hud.flash_white(0.35)
 	hud.say("뜯었다!" if a == me else "뜯겼다!", "", Color(1.0, 0.7, 0.15), 1.3)
 	_harm(d, "", 0.0, 12.0)
@@ -327,14 +351,14 @@ func _process(delta: float) -> void:
 func _drip(f: Fighter, dt: float) -> void: # 잘린 자리와 망가진 부위에서 튀는 불꽃
 	f._drip -= dt
 	if f._drip > 0.0: return
-	f._drip = randf_range(0.25, 0.8)
+	f._drip = 0.12 if f.gush > 0.0 else randf_range(0.25, 0.8)
 	for p in f.hp:
 		if f.gone.has(p) or f.ratio(p) <= Fighter.TEAR_AT:
-			if randf() < 0.5: continue
+			if f.gush <= 0.0 and randf() < 0.5: continue
 			var at := f.anchor(p)
 			if f.gone.has(p) and p.begins_with("arm"): at = f.part["upper_" + p.right(1)].global_position
 			elif p == "head" and f.gone.has(p): at = f.part.head.global_position
-			fx.sparks(at, Vector3.UP, Color(1.0, 0.75, 0.35), 9, 5.0)
+			fx.sparks(at, Vector3.UP, Color(1.0, 0.75, 0.35), 8 if f.gush > 0.0 else 4, 8.0 if f.gush > 0.0 else 4.0, true)
 
 func _camera(dt: float, snap := false) -> void:
 	var f := foe.position - me.position
@@ -349,7 +373,7 @@ func _camera(dt: float, snap := false) -> void:
 	cam_at = cam_at.lerp(at, k)
 	cam_to = cam_to.lerp(to, k)
 	var o := Vector3.ZERO if snap else fx.shake_offset()
-	cam.look_at_from_position(cam_at + o * 0.5, cam_to + o * 0.3)
+	cam.look_at_from_position(cam_at + o * 0.5 + fx.kick * 0.3, cam_to + o * 0.3 + fx.kick)
 	cam.rotate_object_local(Vector3.BACK, o.x * 0.08)
 	cam.fov = 54.0 - (0.0 if snap else fx.punch)
 

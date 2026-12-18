@@ -51,6 +51,22 @@ var _from_f := {l = Vector3.ZERO, r = Vector3.ZERO}
 var _to_f := {l = Vector3.ZERO, r = Vector3.ZERO}
 var _kick := ""
 var _drip := 0.0
+# ---- 연출 전용. 판정에는 쓰지 않는다 ----
+var ghost: Trail                     # 대시할 때 몸이 남기는 빛
+var near_cam := false                # 카메라 바로 앞에 선 내 로봇. 오른팔이 상대를 가리지 않게 뒤로 뺀다
+var gush := 0.0                      # 막 뜯긴 자리에서 불꽃이 쏟아지는 시간
+var _winding := false                # 힘을 모으는 중
+var _at_strike := false              # 타격 순간의 신호를 처리하는 중
+var _brace := 0.0                    # 막고 버티는 자세의 남은 정도
+var _brace_hard := 1.0
+var _brace_arm := "r"
+var _brace_dir := Vector2.ZERO
+var _hot := 0.0
+var _hot_sec := 0.1
+var _hot_nodes: Array[MeshInstance3D] = []
+var _wind_nodes: Array[MeshInstance3D] = []
+var _m_hot := _overlay_mat()
+var _m_wind := _overlay_mat()
 
 func _ready() -> void:
 	free_move = true
@@ -60,6 +76,9 @@ func _ready() -> void:
 	add_child(part.shield)
 	trail = Trail.new()
 	add_child(trail)
+	ghost = Trail.new()
+	ghost.fade = 4.0
+	add_child(ghost)
 	for n in ["l", "r"]:
 		_foot[n] = global_transform * Vector3(IDLE["f" + n])
 		_to_f[n] = _foot[n]
@@ -115,6 +134,7 @@ func attack(is_heavy: bool) -> bool:
 	heavy = is_heavy
 	swing_aim = aim
 	play_seq(_swing_seq())
+	_wind_up()
 	return true
 
 func grab() -> bool:
@@ -175,7 +195,7 @@ func drop_club(v: Vector3) -> TornPart:
 	return t
 
 # ---------------------------------------------------------------- 휘두르기
-func _dir(a: float) -> Vector2: # 로봇 좌표에서는 왼쪽이 +X
+static func _dir(a: float) -> Vector2: # 로봇 좌표에서는 왼쪽이 +X
 	return Vector2(-cos(deg_to_rad(a)), sin(deg_to_rad(a)))
 
 func _swing_seq() -> Array:
@@ -192,10 +212,11 @@ func _swing_seq() -> Array:
 		_kick = want
 		swing_side = want
 		var s := -1.0 if want == "r" else 1.0
+		var other_hand := "l" if want == "r" else "r"
 		var high := lerpf(1.0, 2.5, clampf((d.y + 1.0) * 0.5, 0, 1))
 		if ratio("leg_" + want) <= 0.0: slow = 1.4
 		return [
-			[w * slow, "out", pose({"hips": Vector3(-0.25 * s, 2.15, -0.25), "hr": Vector3(-0.05, 0.5 * s, 0), "cr": Vector3(0.1, -0.3 * s, 0), "f" + want: Vector3(0.9 * s, 1.2, -0.9), "l": Vector3(0.9, 3.4, 0.9), "r": Vector3(-0.9, 3.4, 0.9)}), "lunge"],
+			[w * slow, "out", pose({"hips": Vector3(-0.50 * s, 2.15, -0.25), "hr": Vector3(-0.1, 0.7 * s, 0.22 * s), "cr": Vector3(0.15, -0.5 * s, 0.35 * s), "head": Vector3(0.1, 0, -0.2 * s), "f" + want: Vector3(1.65 * s, 1.45, -0.7), want: Vector3(1.9 * s, 3.9, 0.3), other_hand: Vector3(-1.5 * s, 2.7, 1.0)}), "lunge"],
 			[0.11, "in", pose({"hips": Vector3(-0.2 * s, 2.1, 0.6), "hr": Vector3(-0.22, -0.4 * s, 0.1 * s), "cr": Vector3(-0.1, 0.5 * s, 0), "f" + want: Vector3(d.x * 0.3, high, 2.7), "l": Vector3(1.3, 3.2, 0.3), "r": Vector3(-1.3, 3.2, 0.3)}), "strike"],
 			[rec, "out", pose({"hips": Vector3(-0.2 * s, 2.0, 0.6), "hr": Vector3(-0.1, -0.6 * s, 0), "cr": Vector3(0, 0.4 * s, 0), "f" + want: Vector3(-d.x * 0.5, high * 0.8, 2.3), "l": Vector3(1.2, 3.1, 0.5), "r": Vector3(-1.2, 3.1, 0.5)}), "follow"],
 			[0.22 * slow, "io", pose({}), "kick_end"]]
@@ -209,12 +230,18 @@ func _swing_seq() -> Array:
 	var lift := absf(d.x)
 	var other := "l" if want == "r" else "r"
 	var both := heavy and d.y > 0.6 and arms() == 2 and club == null # 위에서 강공격 = 두 손 내려찍기
-	var a := {"hips": Vector3(0.12 * s, 1.95 + 0.2 * d.y, -0.3), "hr": Vector3(-0.1 * d.y, 0.45 * s * lift, 0), "cr": Vector3(-0.25 * d.y, 0.55 * s * lift * big, 0.15 * d.x), "el": Vector3(1, 0, -0.5), "er": Vector3(-1, 0, -0.5),
-		want: Vector3(d.x * 1.5 * big + 0.25 * s, 3.25 + d.y * 1.75, -0.45), other: Vector3(-0.55 * s, 3.45, 1.1)}
+	# 준비 자세는 실루엣만 보고 읽을 수 있어야 한다. 옆은 팔을 바깥으로 활짝, 위는 머리 위로 높이, 반대 손은 상대를 겨눈다
+	var up := maxf(d.y, 0.0)
+	var far := 2.35 if heavy else 2.0
+	var a := {"hips": Vector3(0.22 * s * lift * big, 1.82 + 0.40 * up, -0.45 * big), "hr": Vector3(-0.15 * up, 0.55 * s * lift, 0), "cr": Vector3(0.10 - 0.55 * up * big, 0.80 * s * lift * big, -0.22 * s * lift * big), "head": Vector3(0.1, -0.6 * s * lift, 0), "el": Vector3(1, 0, -0.5), "er": Vector3(-1, 0, -0.5),
+		want: Vector3(d.x * far + 0.30 * s, 3.35 + d.y * 2.1 + 0.35 * lift * float(d.y > -0.1), -0.75 + 0.2 * up), other: Vector3(-0.45 * s, 3.5, 1.6)}
 	var b := {"hips": Vector3(0, 1.95 - 0.1 * d.y, 0.65), "hr": Vector3(0.1 + 0.1 * d.y, -0.3 * s * lift, 0), "cr": Vector3(0.2 + 0.2 * d.y, -0.5 * s * lift, 0), "el": Vector3(1, -0.2, 0), "er": Vector3(-1, -0.2, 0),
 		want: Vector3(d.x * 0.3, 3.3 + d.y * 0.7, 2.75), other: Vector3(-0.9 * s, 3.1, 0.5)}
 	var c := {"hips": Vector3(0, 1.85, 0.7), "hr": Vector3(0.12, -0.45 * s * lift, 0), "cr": Vector3(0.25 + 0.25 * d.y, -0.75 * s * lift, 0), "el": Vector3(1, -0.2, 0), "er": Vector3(-1, -0.2, 0),
 		want: Vector3(-d.x * 0.9, 3.1 - d.y * 0.9, 2.2), other: Vector3(-0.95 * s, 3.0, 0.4)}
+	if near_cam and d.x < 0.0:
+		a[want] += Vector3(0.75, -0.35, -0.95) * lift
+		a.cr.y *= 1.2
 	if both:
 		for q in [a, b, c]: q[other] = Vector3(-q[want].x, q[want].y, q[want].z) + Vector3(-0.35 * s, 0, 0)
 	return [[w * slow, "out", pose(a), "lunge"], [0.11, "in", pose(b), "strike"], [rec, "out", pose(c), "follow"], [0.20 * slow, "io", pose({}), ""]]
@@ -223,8 +250,12 @@ func _on_event(e: StringName) -> void:
 	match e:
 		&"lunge":
 			lunge = 1.0
-			trail.on = state == "attack"
-		&"strike": struck.emit(self)
+			_wind_down()
+			if state == "attack": trail.begin()
+		&"strike":
+			_at_strike = true
+			struck.emit(self)
+			_at_strike = false
 		&"grab": grabbed.emit(self)
 		&"throw": struck.emit(self)
 		&"follow": trail.on = false
@@ -234,25 +265,152 @@ func _on_event(e: StringName) -> void:
 			_kick = ""
 
 # ---------------------------------------------------------------- 맞았을 때
-func hurt(incoming: float, sec: float, push: float) -> void:
+## power: 몸이 꺾이는 정도. 약공격 1, 강공격 1.6, 뜯기 2
+func hurt(incoming: float, sec: float, push: float, power := 1.0) -> void:
 	_end_action()
 	state = "stun"
 	stun = sec
 	knock += -global_basis.z * push
 	var d := _dir(incoming)
-	play_seq([
-		[0.06, "out", pose({"hips": Vector3(-d.x * 0.15, 2.05, -0.35), "hr": Vector3(-0.15 * d.y, -d.x * 0.3, -d.x * 0.1), "cr": Vector3(-0.35 if d.y > -0.4 else 0.4, -d.x * 0.7, -d.x * 0.25), "head": Vector3(-0.4 * d.y, -d.x * 0.7, -d.x * 0.3), "l": Vector3(1.4, 3.0, 0.6), "r": Vector3(-1.4, 2.9, 0.5)}), ""],
-		[sec * 0.9, "io", pose({"hips": Vector3(0, 1.9, -0.2), "cr": Vector3(0.15, -d.x * 0.2, 0), "head": Vector3(0.15, 0, 0), "l": Vector3(1.0, 2.8, 0.9), "r": Vector3(-1.0, 2.7, 0.8)}), ""]])
+	var k := power
+	var down := smoothstep(0.35, 1.0, d.y)      # 위에서 맞으면 짓눌리고
+	var low := smoothstep(0.4, 0.9, -d.y)       # 아래를 맞으면 주저앉고
+	var side := d.x * (1.0 - 0.4 * low)         # 옆에서 맞으면 반대쪽으로 꺾인다
+	var bend := -0.30 + 0.75 * down + 0.70 * low
+	if low > 0.0: _sweep("l" if d.x > 0.0 else "r", d, k)
+	var snap := pose({
+		"hips": Vector3(-side * 0.38 * k, 2.05 - (0.28 * down + 0.36 * low) * k, -0.30 * k * (1.0 - low)),
+		"hr": Vector3(-0.10 * k, -side * 0.28 * k, side * 0.14 * k),
+		"cr": Vector3(bend * minf(k, 1.5), -side * 0.50 * k, side * 0.36 * k),
+		"head": Vector3((bend - 0.2) * k * 0.6, -side * 0.55 * k, side * 0.30 * k),
+		"l": Vector3(1.45 - side * 0.65 * k, 3.0 + 0.45 * absf(side) * k - 0.4 * down, 0.7 - 0.3 * k),
+		"r": Vector3(-1.45 - side * 0.65 * k, 2.9 + 0.45 * absf(side) * k - 0.4 * down, 0.6 - 0.3 * k)})
+	var limp := pose({
+		"hips": Vector3(-side * 0.30 * k, 1.85 - 0.15 * low * k, -0.25 * k),
+		"cr": Vector3(0.10 + bend * 0.5, -side * 0.30 * k, side * 0.22 * k),
+		"head": Vector3(0.25, -side * 0.3, side * 0.2 * k),
+		"l": Vector3(1.15 - side * 0.35 * k, 2.6, 0.8), "r": Vector3(-1.15 - side * 0.35 * k, 2.5, 0.7)})
+	play_seq([[0.06, "out", snap, ""], [sec * 0.45, "out", limp, ""],
+		[sec * 0.45, "io", pose({"hips": Vector3(0, 1.95, -0.1), "cr": Vector3(0.15, -side * 0.1, 0), "l": Vector3(0.9, 3.0, 1.0), "r": Vector3(-0.9, 2.9, 0.9)}), ""]])
+
+func _sweep(n: String, d: Vector2, k: float) -> void: # 맞은 다리가 밀려난다
+	_foot[n] += global_basis * Vector3(-d.x * 0.35 * k, 0, -0.55 * k)
+	_from_f[n] = _foot[n]
+	_to_f[n] = _foot[n]
+
+## 막혀서 튕겨 나온다. 휘두른 길을 거꾸로 되돌아간다.
+func bounce(sec: float, push: float) -> void: # 약공격: 잠깐 굳는다
+	var back := _recoil()
+	_end_action()
+	state = "stun"
+	stun = sec
+	knock += -global_basis.z * push
+	var s: Array = [[sec * 0.45, "out", back, ""], [sec * 0.45, "io", pose({}), ""]]
+	if _at_strike: s.push_front([0.01, "out", back, ""])   # 신호 처리 중에는 첫 동작이 건너뛰어진다
+	play_seq(s)
+
+func rebound() -> void: # 강공격: 남은 동작의 길이는 그대로 두고 자세만 바꾼다
+	if not _at_strike or _seq.is_empty(): return
+	_seq[0] = [_seq[0][0], "out", _recoil(), _seq[0][3]]
+	trail.on = false
+
+func _recoil() -> Dictionary:
+	var d := _dir(swing_aim)
+	var s := -1.0 if swing_side == "r" else 1.0
+	var other := "l" if swing_side == "r" else "r"
+	var p := {"hips": Vector3(0.1 * s, 2.0, -0.40), "hr": Vector3(-0.15, 0.3 * s, 0), "cr": Vector3(-0.42, 0.65 * s, -0.15 * s), "head": Vector3(-0.25, -0.3 * s, 0),
+		swing_side: Vector3(d.x * 1.9 + 0.5 * s, 3.9 + d.y * 1.1, -0.1), other: Vector3(-1.5 * s, 3.0, 0.6)}
+	if _kick != "":
+		p[swing_side] = Vector3(1.6 * s, 3.6, 0.3)
+		p["f" + _kick] = Vector3(0.9 * s, 1.1, 0.9)
+	return pose(p)
+
+## 허공을 쳤다. 남은 동작의 길이는 그대로 두고 몸이 앞으로 쏠린다.
+func whiff() -> void:
+	trail.miss()
+	if not _at_strike or _seq.is_empty(): return
+	var p: Dictionary = _seq[0][2].duplicate()
+	var s := -1.0 if swing_side == "r" else 1.0
+	p.hips += Vector3(-0.15 * s, -0.15, 0.25)
+	p.cr += Vector3(0.22, -0.25 * s, 0.12 * s)
+	p.head = Vector3(-0.3, 0.3 * s, 0)
+	_seq[0] = [_seq[0][0], "out", p, _seq[0][3]]
+
+## 막고 버틴다. 상태는 free 그대로라 바로 움직이거나 반격할 수 있다.
+func brace(arm: String, incoming: float, strong: bool) -> void:
+	_brace = 1.0
+	_brace_hard = 1.5 if strong else 1.0
+	_brace_arm = arm
+	_brace_dir = _dir(incoming)
+
+# ---------------------------------------------------------------- 번쩍임
+static func _overlay_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD   # 더하기라서 달아올라도 장갑의 모양이 남는다
+	return m
+
+func _limb_nodes(p: String) -> Array[MeshInstance3D]: # 부품 안의 메시가 몇 개든 상관없다
+	var keys: Array = {head = ["head"], core = ["chest"]}.get(p, [])
+	if p.begins_with("arm"): keys = ["pauldron_" + p.right(1), "upper_" + p.right(1), "fore_" + p.right(1), "fist_" + p.right(1)]
+	if p.begins_with("leg"): keys = ["thigh_" + p.right(1), "shin_" + p.right(1), "foot_" + p.right(1)]
+	if p.begins_with("tip"): keys = ["fist_" + p.right(1)] if near_cam else ["fore_" + p.right(1), "fist_" + p.right(1)]
+	if p.begins_with("toe"): keys = ["foot_" + p.right(1)] if near_cam else ["shin_" + p.right(1), "foot_" + p.right(1)]
+	var out: Array[MeshInstance3D] = []
+	for k in keys:
+		for n in part[k].find_children("*", "MeshInstance3D", true, false):
+			if club == null or not club.is_ancestor_of(n): out.append(n)   # 손에 든 팔은 내 몸이 아니다
+	return out
+
+func _overlay(list: Array[MeshInstance3D], m: Material) -> void:
+	for n in list:
+		if is_instance_valid(n): n.material_overlay = m
+
+func flash_part(p: String, col: Color, sec: float) -> void:
+	_overlay(_hot_nodes, null)
+	_hot_nodes = _limb_nodes(p)
+	_hot = 1.0
+	_hot_sec = sec
+	_m_hot.albedo_color = col
+	_overlay(_hot_nodes, _m_hot)
+
+func _wind_up() -> void: # 때리려는 팔이나 다리가 달아오른다
+	_winding = true
+	_overlay(_wind_nodes, null)
+	_wind_nodes = _limb_nodes(("toe_" if _kick != "" else "tip_") + swing_side)
+	if heavy and _kick == "" and club == null and arms() == 2 and _dir(swing_aim).y > 0.6: _wind_nodes += _limb_nodes("tip_" + ("l" if swing_side == "r" else "r"))
+	_m_wind.albedo_color = Color(glow.lerp(Color(1.0, 0.5, 0.1), 0.6 if heavy else 0.0), 0.0)
+	_overlay(_wind_nodes, _m_wind)
+
+func _wind_down() -> void:
+	_winding = false
+	_overlay(_wind_nodes, null)
+	_wind_nodes = []
+
+func _clear_overlays() -> void: # 부품을 떼어 내면 메시가 복제되므로 그 전에 지운다
+	_wind_down()
+	_overlay(_hot_nodes, null)
+	_hot_nodes = []
+	_hot = 0.0
 
 func _end_action() -> void:
 	stop_seq()
 	trail.on = false
+	_wind_down()
+	_brace = 0.0
+	if _kick != "": # 들고 있던 발은 그 자리에서 걸어서 내려놓는다
+		_foot[_kick] = part["foot_" + _kick].global_position
+		_from_f[_kick] = _foot[_kick]
+		_to_f[_kick] = Vector3(_foot[_kick].x, 0.34, _foot[_kick].z)
+		_step[_kick] = 0.0
 	_kick = ""
 	lunge = 0.0
 	if state == "wrench" and foe.state == "held": foe.state = "free"
 	if state == "held" and foe.state == "wrench": foe.state = "free"
 
 func lose(p: String) -> TornPart:
+	_clear_overlays()
 	gone[p] = true
 	hp[p] = 0.0
 	var t: TornPart = null
@@ -308,7 +466,10 @@ func _process(dt: float) -> void:
 				var gap := dist() - 3.25
 				want = global_basis.z * clampf(gap / 0.11, 0.0, 13.0)
 				lunge -= dt * 6.5
-			if not busy: state = "free"; trail.on = false
+			if not busy:
+				state = "free"
+				trail.on = false
+				_wind_down()
 		"stun":
 			stun -= dt
 			if stun <= 0.0 and not busy: state = "free"
@@ -319,10 +480,19 @@ func _process(dt: float) -> void:
 	else: position += knock * dt
 	position.y = 0.0
 	if position.length() > 8.6: position = position.normalized() * 8.6
-	charge = move_toward(charge, 1.0 if state == "attack" and heavy and lunge <= 0.0 and not trail.on else 0.0, dt * 3.0)
+	charge = move_toward(charge, 1.0 if _winding else 0.0, dt * (3.0 if _winding else 8.0))
+	_brace = move_toward(_brace, 0.0, dt * (2.2 if _brace_hard > 1.0 else 3.2))
+	gush = maxf(gush - dt, 0.0)
+	if _hot > 0.0:
+		_hot = move_toward(_hot, 0.0, dt / _hot_sec)
+		_m_hot.albedo_color.a = _hot * 0.9
+		if _hot <= 0.0:
+			_overlay(_hot_nodes, null)
+			_hot_nodes = []
+	if _winding: _m_wind.albedo_color.a = charge * (0.5 if heavy else 0.35) * (0.5 if near_cam else 1.0)
 	super(dt)
 	if not foe: return
-	m_glow.emission_energy_multiplier += charge * 9.0
+	m_glow.emission_energy_multiplier += charge * (9.0 if heavy else 3.0)
 
 func _stance() -> Dictionary: # 방향에 따라 달라지는 막는 자세
 	var d := _dir(aim)
@@ -359,7 +529,17 @@ func _pre_apply(dt: float) -> void:
 		if state == "dash":
 			t.hips += Vector3(0, -0.2, 0)
 			t.cr += Vector3(0.2, 0, 0)
-		for k in cur: cur[k] = cur[k].lerp(t[k], 1.0 - exp(-dt * 13.0))
+		var rate := 13.0
+		if _brace > 0.0: # 막은 팔이 몸 쪽으로 밀리고 무릎을 굽혀 버틴다
+			var b := smoothstep(0.0, 0.6, _brace) * _brace_hard
+			var other := "l" if _brace_arm == "r" else "r"
+			if _brace > 0.5: rate = 34.0
+			t.hips += Vector3(-_brace_dir.x * 0.16, -0.26, -0.28) * b
+			t.cr += Vector3(0.22, -_brace_dir.x * 0.22, _brace_dir.x * 0.12) * b
+			t.head += Vector3(0.22, 0, 0) * b
+			t[_brace_arm] += Vector3(-_brace_dir.x * 0.18, 0.12 - _brace_dir.y * 0.15, -0.30) * b
+			if has_arm(other) and not (club and club_hand == other): t[other] = t[other].lerp(t[_brace_arm] + Vector3(0.35 if other == "l" else -0.35, -0.3, -0.15), 0.6)
+		for k in cur: cur[k] = cur[k].lerp(t[k], 1.0 - exp(-dt * rate))
 	# 망가진 팔은 떨린다
 	for n in ["l", "r"]:
 		if has_arm(n) and ratio("arm_" + n) <= TEAR_AT: cur[n] += Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * 0.018
@@ -375,7 +555,9 @@ func _pre_apply(dt: float) -> void:
 		if _kick == "":
 			tip = club.global_position
 			tail = club.global_transform * Vector3(0, -1.0, 0)
-	trail.feed(tip, tip.lerp(tail, 0.55), glow.lerp(Color(1.0, 0.6, 0.2), 0.75 if heavy else 0.15), dt)
+	trail.feed(tip, tip.lerp(tail, 0.85 if heavy else 0.45), glow.lerp(Color(1.0, 0.6, 0.2), 0.75 if heavy else 0.15), dt)
+	ghost.on = state == "dash"
+	ghost.feed(part.head.global_position, part.hips.global_position, glow * 0.35, dt)
 
 func _walk(dt: float) -> void: # 발은 땅에 붙어 있다가, 몸이 멀어지면 한 발씩 옮긴다
 	for n in ["l", "r"]:
