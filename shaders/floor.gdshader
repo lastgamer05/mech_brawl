@@ -1,18 +1,21 @@
 shader_type spatial;
+// 어둡고 차분한 바닥. 로봇과 예고 표시가 묻히지 않게 얼룩과 반사를 거의 없앤다.
 uniform vec3 line_col : source_color = vec3(0.85,0.55,0.12);
+uniform vec3 haze : source_color = vec3(0.20,0.25,0.32); // 벽 쪽에서 번지는 빛
 varying vec3 wp;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5);}
-float n(vec2 x){vec2 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
 void fragment(){
  vec2 p=wp.xz; float r=length(p);
- float g=n(p*0.7)*.6+n(p*3.1)*.3+n(p*13.)*.1;
- vec2 t=abs(fract(p/2.4)-.5)*2.4; float seam=smoothstep(.03,.012,1.2-max(t.x,t.y));
- float worn=smoothstep(.3,.5,n(p*5.)*.6+n(p*17.)*.4);
- float ring=(1.-smoothstep(.07,.09,abs(r-9.0)))*worn;
- float cen=(1.-smoothstep(.04,.06,abs(p.y)))*step(r,9.0)*worn*.6;
- vec3 c=mix(vec3(.035,.037,.042),vec3(.085,.085,.088),g);
- c=mix(c,vec3(.008),seam); c=mix(c,line_col*.75,max(ring,cen));
- ALBEDO=c; METALLIC=.15; SPECULAR=.6;
- ROUGHNESS=mix(.16,.75,smoothstep(.38,.62,g));
+ vec2 c=p/2.4; float tile=h(floor(c));
+ vec2 t=(.5-abs(fract(c)-.5))*2.4; // 이음매까지 거리
+ float aa=fwidth(r)+.004;
+ float seam=1.-smoothstep(.012,.012+aa*1.5,min(t.x,t.y));
+ float ring=1.-smoothstep(.06,.06+aa,abs(r-9.0));
+ float mark=(1.-smoothstep(.035,.035+aa,abs(r-9.35)))*step(.5,fract(atan(p.y,p.x)*11.459));
+ vec3 col=vec3(.040,.044,.052)*(.88+.24*tile);
+ col=mix(col,vec3(.014),seam*.8);
+ col=mix(col,line_col*.6,max(ring,mark*.6));
+ ALBEDO=col; METALLIC=0.; SPECULAR=.35; ROUGHNESS=.55+.12*tile;
+ EMISSION=haze*smoothstep(9.,19.,r)*.35;
 }
