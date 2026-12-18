@@ -5,6 +5,10 @@ extends Node3D
 
 const FLOOR_LAYER := 2               # 윤곽 빛이 바닥을 물들이지 않도록 바닥만 다른 레이어에 둔다
 
+var _lamps: Array = []                # [재질, 원래 색, 원래 세기]
+var _floor: ShaderMaterial
+var _pulse := 0.0
+var _pulse_col := Color.WHITE
 var _rig := Node3D.new()             # 카메라를 따라 도는 보조광과 윤곽 빛
 
 func _ready() -> void:
@@ -45,6 +49,7 @@ func _ready() -> void:
 	var fm := ShaderMaterial.new()
 	fm.shader = load("res://shaders/floor.gdshader")
 	fl.material_override = fm
+	_floor = fm
 	fl.layers = FLOOR_LAYER
 	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(fl)
@@ -75,16 +80,28 @@ func _ready() -> void:
 	d.initial_velocity_max = 0.25
 	d.spread = 180.0
 	var b := BoxMesh.new()
-	b.size = Vector3.ONE * 0.009
+	b.size = Vector3.ONE * 0.016
 	var m := StandardMaterial3D.new()
 	m.emission_enabled = true
 	m.emission = Color(1.0, 0.7, 0.4)
-	m.emission_energy_multiplier = 1.5
+	m.emission_energy_multiplier = 3.0
 	b.material = m
 	d.mesh = b
 	add_child(d)
 
+## 큰 충격에 경기장 전체의 램프와 바닥 선이 그 색으로 번쩍인다
+func pulse(col: Color, power: float) -> void:
+	if power < _pulse: return
+	_pulse = power
+	_pulse_col = col
+
 func _process(dt: float) -> void:
+	if _pulse > 0.0:
+		_pulse = move_toward(_pulse, 0.0, dt / maxf(Engine.time_scale, 0.1) * 2.4)
+		for l in _lamps:
+			l[0].emission = l[1].lerp(_pulse_col, minf(_pulse * 1.5, 1.0))
+			l[0].emission_energy_multiplier = l[2] * (1.0 + _pulse * 2.0)
+		_floor.set_shader_parameter("pulse", Vector3(_pulse_col.r, _pulse_col.g, _pulse_col.b) * _pulse)
 	var cam := get_viewport().get_camera_3d()
 	if cam: _rig.rotation.y = lerp_angle(_rig.rotation.y, cam.global_rotation.y, 1.0 - exp(-dt * 6.0))
 
@@ -133,6 +150,30 @@ func _hangar() -> void:
 	_show(cool, _lamp(Color(0.5, 0.75, 1.0), 2.0))
 	_show(warm_lamp, _lamp(Color(1.0, 0.5, 0.2), 2.0))
 	_show(top, _lamp(Color(1, 0.95, 0.88), 6.0))
+	_shafts()
+
+## 천장 등에서 내려오는 빛기둥. 가운데를 향한 판 한 장씩이라 거의 공짜다
+func _shafts() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 6:
+		var b := Basis(Vector3.UP, k * TAU / 6.0)
+		var q := [[-1.3, 12.2, 0.0, 0.0], [1.3, 12.2, 1.0, 0.0], [3.6, 0.0, 1.0, 1.0], [-3.6, 0.0, 0.0, 1.0]]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(Vector2(q[i][2], q[i][3]))
+			st.add_vertex(b * Vector3(q[i][0], q[i][1], 12.5 if q[i][3] > 0.5 else 9.6))
+	var sh := Shader.new()
+	sh.code = "shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+void fragment(){ float x = 1.0 - abs(UV.x * 2.0 - 1.0); ALBEDO = vec3(0.62, 0.74, 0.95) * 0.16; ALPHA = x * x * (3.0 - 2.0 * x) * pow(1.0 - UV.y, 1.3); }"
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.render_priority = -2
+	var n := MeshInstance3D.new()
+	n.mesh = st.commit()
+	n.material_override = m
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(n)
 
 func _wall(to: MechMesh.Batch, b: Basis, size: Vector3, at: Vector3, k: float, warm: bool) -> void:
 	to.add_box(size, Transform3D(b, b * at), func(p: Vector3, n: Vector3) -> Color:
@@ -154,6 +195,7 @@ func _lamp(col: Color, e: float) -> StandardMaterial3D:
 	m.emission_enabled = true
 	m.emission = col
 	m.emission_energy_multiplier = e
+	_lamps.append([m, col, e])
 	return m
 
 func _show(b: MechMesh.Batch, mat: Material) -> void:

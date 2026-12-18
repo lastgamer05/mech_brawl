@@ -3,7 +3,8 @@ extends Node3D
 ## 타격감 담당: 히트스톱, 카메라 흔들림, 충격 모양, 방벽, 불꽃, 파편, 소리
 ##
 ## 판정마다 모양이 다르다. 소리를 꺼도 이것만 보고 구분할 수 있어야 한다.
-##   막음 = 육각 방벽(방어자 색)   명중 = 맞은 쪽으로 뻗는 가시(주황)   뜯기 = 사방으로 터지는 큰 가시 + 고리 두 개
+##   막음 = 차가운 흰빛 육각 방벽. 배경은 그대로   명중 = 맞은 쪽으로 뻗는 주황 가시. 강하면 배경이 어두워지고 빛줄기가 뻗는다
+##   뜯기 = 사방으로 터지는 큰 가시 + 고리 두 개 + 가장 긴 배경 빛줄기
 ##
 ## 노드는 시작할 때 만들어 두고 돌려 쓴다. 웹에서 노드와 재질을 새로 만들면 끊기기 때문이다.
 
@@ -15,6 +16,7 @@ const LIGHT_POOL := 2
 const DEBRIS_MAX := 28
 const HOT := Color(1.0, 0.95, 0.72)
 const HIT := Color(1.0, 0.36, 0.04)
+const ICE := Color(0.62, 0.86, 1.0)
 const TEAR := Color(1.0, 0.62, 0.08)
 
 const BURST_SHADER := "
@@ -57,6 +59,8 @@ var _rings: Array[Dictionary] = []
 var _shields: Array[Dictionary] = []
 var _bursts: Array[Dictionary] = []  # 순서대로 약, 강, 뜯기
 var _lights: Array[Dictionary] = []
+var _back: Array[Dictionary] = []    # 로봇 뒤에 서는 충격 배경
+var arena: Arena
 
 func _ready() -> void:
 	_build_sparks()
@@ -64,6 +68,7 @@ func _ready() -> void:
 	_build_rings()
 	_build_shields()
 	_build_bursts()
+	_build_back()
 	for i in LIGHT_POOL:
 		var l := OmniLight3D.new()
 		l.omni_range = 7.0
@@ -109,18 +114,42 @@ func sound(n: String, pitch := 1.0, db := 0.0) -> void:
 # ---------------------------------------------------------------- 판정별 효과
 ## 명중. travel = 주먹이 지나가는 방향. 가시는 그쪽으로만 뻗는다. level 0 약, 1 강
 func hit(at: Vector3, travel: Vector3, level: int) -> void:
-	_burst(level, at, travel, 0.26 if level else 0.16, HOT, HIT)
-	sparks(at, travel, Color(1.0, 0.55, 0.18), 22 if level else 7, 15.0 if level else 9.0)
-	if level:
-		ring(at, travel, HIT, 1.5, 0.22)
-		light(at, HIT, 12.0, 0.18)
+	_burst(level, at, travel, 0.30 if level else 0.20, HOT, HIT)
+	sparks(at, travel, Color(1.0, 0.55, 0.18), 26 if level else 12, 16.0 if level else 10.0)
+	arena.pulse(HIT, 1.0 if level else 0.25)
+	if level: # 배경 빛줄기는 강공격과 뜯기에만. 매번 터지면 금방 무뎌진다
+		backdrop(at, HIT, 0.85, 0.30)
+		ring(at, travel, HIT, 1.9, 0.24)
+		light(at, HIT, 14.0, 0.22)
+
+## 로봇 뒤 배경만 어둡게 누르고 충격점에서 빛줄기를 뻗는다
+func backdrop(at: Vector3, col: Color, power: float, sec: float) -> void:
+	var b := _back[0]
+	if b.t < b.sec and b.p * (1.0 - b.t / b.sec) > power: return # 더 센 것이 떠 있으면 둔다
+	b.t = 0.0
+	b.sec = sec
+	b.p = power
+	b.at = at
+	b.m.set_shader_parameter("col", col)
+	b.m.set_shader_parameter("power", power)
+	b.m.set_shader_parameter("t", 0.0)
+	b.m.set_shader_parameter("seed", randf() * 50.0)
+	_stand(b)
+	b.n.visible = true
+
+func _stand(b: Dictionary) -> void: # 카메라에서 충격점을 지나 조금 더 간 곳에, 카메라를 보고 선다
+	var z: Vector3 = (cam.global_position - b.at).normalized()
+	var x := Vector3.UP.cross(z).normalized()
+	b.n.global_transform = Transform3D(Basis(x, z.cross(x), z), b.at - z * 4.0)
 
 ## 막음. out = 방벽이 바라보는 쪽(공격이 오는 쪽)
-func block(at: Vector3, out: Vector3, col: Color, strong: bool) -> void:
+func block(at: Vector3, out: Vector3, strong: bool) -> void:
+	var col := ICE
+	arena.pulse(ICE, 0.7 if strong else 0.3)
 	var s := _take(_shields, true)
 	s.t = 0.0
 	s.sec = 0.42 if strong else 0.30
-	s.size = 1.25 if strong else 0.85
+	s.size = 1.35 if strong else 1.0
 	s.at = at
 	# 옆에서 보면 선 하나로 보이므로 카메라 쪽으로 조금 돌려 세운다
 	var eye := (cam.global_position - at).normalized()
@@ -133,10 +162,15 @@ func block(at: Vector3, out: Vector3, col: Color, strong: bool) -> void:
 	s.r.set_shader_parameter("power", 1.0)
 	m.visible = true
 	# 방벽 면을 따라 옆으로 미끄러지는 불꽃
-	sparks(at, out + Vector3(0, 0.5, 0), col.lerp(Color.WHITE, 0.55), 12 if strong else 6, 8.0)
+	var along := Vector3.UP.cross(s.out).normalized()
+	for k in [1.0, -1.0]: sparks(at, along * k + Vector3(0, 0.25, 0), col.lerp(Color.WHITE, 0.6), 12 if strong else 7, 13.0)
+	ring(at, s.out, ICE, 2.6 if strong else 1.8, 0.20)
+	if strong: light(at, ICE, 9.0, 0.16)
 
 ## 뜯기. 게임의 핵심이라 무엇보다 크다
 func tear(at: Vector3, pull: Vector3, col: Color) -> void:
+	backdrop(at, TEAR, 1.0, 0.75)
+	arena.pulse(TEAR, 1.6)
 	_burst(2, at, pull, 0.55, Color.WHITE, TEAR)
 	_burst(1, at, pull, 0.40, HOT, HIT)
 	ring(at, pull, TEAR, 3.4, 0.45)
@@ -238,6 +272,10 @@ func _run(pool: Array[Dictionary], dt: float, draw: Callable) -> void:
 func _animate(dt: float) -> void:
 	# 모양은 실제 시간으로 움직인다. 히트스톱으로 로봇이 멈춘 동안에도 충격이 퍼진다
 	_run(_bursts, dt, func(b, u): b.m.set_shader_parameter("t", u))
+	_run(_back, dt, func(b, u):
+		_stand(b)
+		b.m.set_shader_parameter("t", u)
+		b.m.set_shader_parameter("power", b.p * (1.0 - smoothstep(0.35, 1.0, u))))
 	_run(_rings, dt, func(r, u):
 		var e := 1.0 - pow(1.0 - u, 4.0)
 		r.n.basis = r.n.basis.orthonormalized().scaled_local(Vector3(r.size, r.size * 0.4, r.size) * maxf(e, 0.1))
@@ -273,7 +311,7 @@ func _process(dt: float) -> void:
 			_debris.remove_at(i)
 
 func _hide_all() -> void:
-	for pool in [_sparks, _smokes, _rings, _shields, _bursts, _lights]:
+	for pool in [_sparks, _smokes, _rings, _shields, _bursts, _lights, _back]:
 		for s in pool:
 			if s.t >= s.sec: s.n.visible = false
 
@@ -414,11 +452,23 @@ void fragment(){ ALBEDO = tint * 2.2; ALPHA = power; }"
 		n.add_child(o)
 		_shields.append(_idle(n, {m = m, r = r, size = 1.0, at = Vector3.ZERO, out = Vector3.BACK}))
 
+func _build_back() -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/impact_back.gdshader")
+	m.render_priority = -1
+	var q := QuadMesh.new()
+	q.size = Vector2(34, 34)
+	var n := MeshInstance3D.new()
+	n.mesh = q
+	n.material_override = m
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_back.append(_idle(n, {m = m, p = 0.0, at = Vector3.ZERO}))
+
 func _build_bursts() -> void:
 	var sh := Shader.new()
 	sh.code = BURST_SHADER
 	# 가시 수, 퍼지는 각도, 길이, 굵기, 안쪽 빈 반지름(로봇이 가려지지 않게 가운데를 비운다)
-	for k in [[5, 34.0, 1.5, 0.13, 0.25], [9, 58.0, 2.9, 0.19, 0.40], [18, 180.0, 4.0, 0.20, 0.75]]:
+	for k in [[6, 38.0, 2.1, 0.16, 0.25], [11, 60.0, 3.4, 0.22, 0.40], [18, 180.0, 4.0, 0.20, 0.75]]:
 		var m := ShaderMaterial.new()
 		m.shader = sh
 		m.render_priority = 2

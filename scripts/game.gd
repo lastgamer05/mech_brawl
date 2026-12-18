@@ -3,6 +3,7 @@ extends Node3D
 
 const LIGHT := {part = 20.0, core = 5.0}
 const HEAVY := {part = 36.0, core = 9.0}
+const PART_NAME := {head = "머리", arm_l = "왼팔", arm_r = "오른팔", leg_l = "왼다리", leg_r = "오른다리"}
 
 var me: Fighter
 var foe: Fighter
@@ -23,7 +24,8 @@ var _t := 0.0
 
 func _ready() -> void:
 	randomize()
-	add_child(Arena.new())
+	var arena := Arena.new()
+	add_child(arena)
 	me = _make(Vector3(0, 0, -3.2), 0.0, Color(0.66, 0.25, 0.04), Color(0.72, 0.68, 0.58), Color(0.25, 0.95, 0.80))
 	foe = _make(Vector3(0, 0, 3.2), PI, Color(0.13, 0.14, 0.165), Color(0.72, 0.74, 0.08), Color(1.0, 0.16, 0.10))
 	me.foe = foe
@@ -36,6 +38,7 @@ func _ready() -> void:
 	add_child(cam)
 	fx = Fx.new()
 	fx.cam = cam
+	fx.arena = arena
 	add_child(fx)
 	hud = Hud.new()
 	hud.game = self
@@ -156,7 +159,7 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	var seen := inc if d == me else aim     # 내 화면에서 본 각도
 	if arm != "":
 		# 막았다. 하지만 막은 팔은 조금씩 망가진다
-		d.flash_part("arm_" + arm, d.glow.lerp(Color.WHITE, 0.35), 0.14)
+		d.flash_part("arm_" + arm, Fx.ICE, 0.16)
 		_harm(d, "arm_" + arm, v.part * (0.45 if strong else 0.30), 0.0)
 		d.knock += dir * (5.0 if strong else 2.5)
 		if d.state != "ko": d.brace(arm, inc, strong)
@@ -164,11 +167,13 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 		else: a.rebound()
 		var side := Fighter._dir(inc)
 		var out := (d.global_basis * Vector3(side.x * 0.9, side.y * 0.6, 1.0)).normalized()
-		fx.sound("block", 0.85 if strong else 1.1, 0 if strong else -3)
-		fx.block(d.global_position + d.global_basis * Vector3(side.x * 0.95, 3.35 + side.y * 0.95, 1.55), out, d.glow, strong)
-		fx.hitstop(0.08 if strong else 0.05)
+		fx.sound("clang", 0.82 if strong else 1.12, 2 if strong else -2)
+		var at_block := d.global_position + d.global_basis * Vector3(side.x * 0.95, 3.35 + side.y * 0.95, 1.55)
+		fx.block(at_block, out, strong)
+		hud.tag(at_block, "막았다" if d == me else "막혔다", Hud.ICE, 34 if strong else 28, 0.6, 185.0 if strong else 140.0)
+		fx.hitstop(0.09 if strong else 0.06)
 		fx.shake(0.35 if strong else 0.18)
-		_pop("block_pop", [seen, strong])
+		_pop("block_pop", [seen, strong, d == me])
 		return
 	var missing := d.gone.has(z)
 	var at := d.anchor("core" if missing and not z.begins_with("leg") else z)
@@ -176,15 +181,14 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	var travel := _travel(d, inc)
 	d.hurt(inc, 0.52 if strong else 0.30, 7.5 if strong else 4.0, 1.6 if strong else 1.0)
 	d.flash_part("core" if missing else z, Color(1.0, 0.93, 0.75), 0.16 if strong else 0.09)
-	fx.sound("hit", 0.85 if strong else 1.15, 3 if strong else 0)
+	fx.sound("hit", 0.85 if strong else 1.15, 2 if strong else 0)
+	fx.sound("boom", 0.85 if strong else 1.25, 4 if strong else -3)
 	fx.hit(at, travel, 1 if strong else 0)
-	fx.hitstop(0.13 if strong else 0.06)
-	fx.shake(0.75 if strong else 0.3)
-	fx.punch = 6.0 if strong else 2.0
+	fx.hitstop(0.13 if strong else 0.07)
+	fx.shake(0.85 if strong else 0.45)
+	fx.punch = 9.0 if strong else 3.5
 	fx.kick = travel * (0.45 if strong else 0.15)
-	if strong:
-		fx.debris(at, travel, d.m_main, 5)
-		hud.flash_white(0.10)
+	fx.debris(at, travel, d.m_main, 7 if strong else 2)
 	_pop("hit_pop", [seen, strong, d == me])
 	_harm(d, "" if missing else z, v.part, v.core)
 
@@ -199,7 +203,10 @@ func _pop(what: String, args: Array) -> void: # UI 쪽 표시는 있으면 부�
 func _harm(d: Fighter, p: String, amount: float, core: float) -> void:
 	d.core = maxf(d.core - core, 0.0)
 	if p != "" and not d.gone.has(p):
+		var could := d.tearable(p)
 		d.hp[p] = maxf(d.hp[p] - amount, 0.0)
+		if d.tearable(p) and not could and d.hp[p] > 0.0: # 이제 뜯을 수 있다. 이 게임의 핵심이라 꼭 알려준다
+			hud.tag(d.anchor(p), ("내 " if d == me else "") + PART_NAME[p] + (" 위험" if d == me else " 뜯을 수 있다"), Hud.AMBER, 26, 1.1)
 		if d.hp[p] <= 0.0: _break_off(d, p)
 	d.show_harm()
 	if d.core <= 0.0: _finish(d)
@@ -214,7 +221,7 @@ func _break_off(d: Fighter, p: String) -> void: # 너무 맞아서 저절로 떨
 	fx.smoke(at, 6)
 	fx.hitstop(0.15)
 	var whose := "내 " if d == me else "상대 "
-	var label: String = {head = "머리", arm_l = "왼팔", arm_r = "오른팔", leg_l = "왼다리", leg_r = "오른다리"}[p]
+	var label: String = PART_NAME[p]
 	hud.say(whose + label + (" 고장!" if p.begins_with("leg") else " 떨어짐!"), "느려지고 대시를 못 한다" if p.begins_with("leg") else "", Color(1.0, 0.6, 0.2), 1.2)
 
 func _spill(t: TornPart, gt: Transform3D, v: Vector3) -> void:
@@ -289,6 +296,7 @@ func _tear(a: Fighter, d: Fighter, p: String) -> void:
 		[0.14, "out", Mech.pose({"hips": Vector3(0, 2.2, -0.45), "cr": Vector3(-0.5, 0.6 * s, 0), a.club_hand: Vector3(1.5 * s, 4.1, 0.3)}), ""],
 		[0.34, "io", Mech.pose({"hips": Vector3(0, 2.1, -0.3), "cr": Vector3(-0.2, 0.45 * s, 0), a.club_hand: Vector3(1.5 * s, 4.2, 0.5)}), ""]])
 	fx.sound("tear", 1.0, 4)
+	fx.sound("boom", 0.7, 6)
 	var pull := (-dir * 0.4 + d.global_basis * Vector3(Fighter._dir(Fighter.ZONES[p]).x, 0.7, 0)).normalized()
 	fx.tear(at, pull, d.glow)
 	fx.debris(at, pull * 0.6, d.m_main, 9)
@@ -367,15 +375,16 @@ func _camera(dt: float, snap := false) -> void:
 	f = f.normalized()
 	var right := f.cross(Vector3.UP)
 	_zoom = lerpf(_zoom, 1.0 if me.state == "wrench" or me.state == "held" or over else 0.0, 1.0 - exp(-dt * 5.0))
-	var at := me.position - f * lerpf(4.1, 2.2, _zoom) + right * lerpf(4.9, 5.6, _zoom) + Vector3.UP * lerpf(4.0, 3.2, _zoom)
+	var at := me.position - f * lerpf(3.9, 2.2, _zoom) + right * lerpf(4.9, 5.6, _zoom) + Vector3.UP * lerpf(3.1, 2.7, _zoom)
 	var to := me.position + f * gap * lerpf(0.68, 0.5, _zoom) + right * lerpf(0.5, 0.0, _zoom) + Vector3.UP * 2.75
 	var k := 1.0 if snap else 1.0 - exp(-dt * 7.0)
 	cam_at = cam_at.lerp(at, k)
 	cam_to = cam_to.lerp(to, k)
 	var o := Vector3.ZERO if snap else fx.shake_offset()
+	o += Vector3(sin(_t * 0.9), sin(_t * 1.3) * 0.7, 0) * 0.07      # 손으로 들고 찍는 듯한 흔들림
 	cam.look_at_from_position(cam_at + o * 0.5 + fx.kick * 0.3, cam_to + o * 0.3 + fx.kick)
 	cam.rotate_object_local(Vector3.BACK, o.x * 0.08)
-	cam.fov = 54.0 - (0.0 if snap else fx.punch)
+	cam.fov = 56.0 - (0.0 if snap else fx.punch)
 
 # ---------------------------------------------------------------- 자동 시연 (-- --demo)
 func _demo() -> void:
