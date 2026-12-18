@@ -1,0 +1,369 @@
+extends Node3D
+## 조작, 판정, 카메라
+
+const LIGHT := {part = 20.0, core = 5.0}
+const HEAVY := {part = 36.0, core = 9.0}
+
+var me: Fighter
+var foe: Fighter
+var brain: Brain
+var auto: Brain                 # 자동 시연용(평소에는 없음)
+var fx: Fx
+var hud: Hud
+var cam: Camera3D
+var started := false
+var over := false
+var aim_v := Vector2(0, 60)     # 마우스를 쌓아 만든 방향
+var cam_at := Vector3.ZERO
+var cam_to := Vector3.ZERO
+var arms_on_floor: Array[TornPart] = []
+var _creak := 0.0
+var _zoom := 0.0
+var _t := 0.0
+
+func _ready() -> void:
+	randomize()
+	add_child(Arena.new())
+	me = _make(Vector3(0, 0, -3.2), 0.0, Color(0.66, 0.25, 0.04), Color(0.72, 0.68, 0.58), Color(0.25, 0.95, 0.80))
+	foe = _make(Vector3(0, 0, 3.2), PI, Color(0.13, 0.14, 0.165), Color(0.72, 0.74, 0.08), Color(1.0, 0.16, 0.10))
+	me.foe = foe
+	foe.foe = me
+	brain = Brain.new()
+	brain.me = foe
+	brain.game = self
+	cam = Camera3D.new()
+	add_child(cam)
+	fx = Fx.new()
+	add_child(fx)
+	hud = Hud.new()
+	hud.game = self
+	add_child(hud)
+	hud.help.text = "마우스 이동  막을 방향, 때릴 방향\n좌클릭  약공격     우클릭  강공격\nE  잡기 (망가진 부위면 뜯기)     F  팔 줍기, 던지기\nWASD  이동     스페이스  대시\nH  방향 표시 끄기     R  다시 하기     Esc  마우스 풀기\n\n클릭해서 시작"
+	_camera(1.0, true)
+	if "--demo" in OS.get_cmdline_user_args(): _demo()
+
+func _make(at: Vector3, yaw: float, a: Color, b: Color, g: Color) -> Fighter:
+	var f := Fighter.new()
+	f.paint_main = a
+	f.paint_sub = b
+	f.glow = g
+	f.position = at
+	f.rotation.y = yaw
+	add_child(f)
+	f.struck.connect(_on_strike)
+	f.grabbed.connect(_on_grab)
+	f.stepped.connect(func(who, p):
+		fx.sound("step", 1.0, -13 if who == me else -15)
+		if who.state == "dash": fx.smoke(p, 5))
+	return f
+
+func begin() -> void:
+	started = true
+	hud.help.text = ""
+	hud.say("시작", "", Color.WHITE, 0.8)
+
+# ---------------------------------------------------------------- 입력
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo:
+		match e.physical_keycode:
+			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			KEY_R:
+				Engine.time_scale = 1.0
+				get_tree().reload_current_scene()
+			KEY_H: hud.show_ring = not hud.show_ring
+			KEY_SPACE: if started: me.dash(_wasd())
+			KEY_E: if started: me.grab()
+			KEY_F: if started: _use()
+	if e is InputEventMouseButton and e.pressed:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			if not started: begin()
+			return
+		if me.state == "wrench": me.wrench += 0.05
+		elif e.button_index == MOUSE_BUTTON_LEFT: me.attack(false)
+		elif e.button_index == MOUSE_BUTTON_RIGHT: me.attack(true)
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if me.state == "wrench":
+			var out := Vector2(cos(deg_to_rad(me.swing_aim)), -sin(deg_to_rad(me.swing_aim)))
+			me.wrench += maxf(e.relative.dot(out), 0.0) / 1100.0
+		elif me.state == "held":
+			foe.wrench = maxf(foe.wrench - e.relative.length() / 3200.0, 0.0)
+		else:
+			aim_v = (aim_v + Vector2(e.relative.x, -e.relative.y)).limit_length(90.0)
+			if aim_v.length() > 12.0: me.aim = rad_to_deg(aim_v.angle())
+
+func _wasd() -> Vector2:
+	return Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
+
+func _use() -> void:
+	if me.club: me.throw_club()
+	else:
+		var t := nearest_arm(me.global_position, 2.6)
+		if t and me.pick_up(t):
+			arms_on_floor.erase(t)
+			fx.sound("servo", 1.3, -6)
+
+func nearest_arm(at: Vector3, within: float) -> TornPart:
+	var best: TornPart = null
+	for t in arms_on_floor:
+		if t.holder or not t.resting: continue
+		var d := Vector2(t.global_position.x - at.x, t.global_position.z - at.z).length()
+		if d < within:
+			within = d
+			best = t
+	return best
+
+# ---------------------------------------------------------------- 판정
+func _on_strike(a: Fighter) -> void:
+	var d := a.foe
+	if a.club and not a.trail.on: # 던지기
+		var dir: Vector3 = (d.anchor("core") - a.part["fist_" + a.club_hand].global_position).normalized()
+		var t := a.drop_club(dir * 19.0 + Vector3(0, 1.2, 0))
+		t.thrown_by = a
+		arms_on_floor.append(t)
+		fx.sound("whoosh", 0.7, 2)
+		return
+	fx.sound("whoosh", 0.75 if a.heavy else 1.15, -2)
+	if a.dist() > a.reach() or d.state == "ko": return
+	if d.state == "dash":
+		hud.say("회피!" if d == me else "피했다", "", Color(0.7, 0.9, 1.0), 0.5)
+		return
+	var v: Dictionary = (HEAVY if a.heavy else LIGHT).duplicate()
+	if a.club:
+		v.part *= 1.5; v.core *= 1.6
+		a.club.uses -= 1
+	if a._kick != "" and a.ratio("leg_" + a._kick) <= 0.0: v.part *= 0.5
+	land(a, d, a.swing_aim, v, a.heavy)
+	if a.club and a.club.uses <= 0:
+		var c := a.club
+		fx.debris(c.global_position, Vector3.UP, d.m_main, 10)
+		fx.sound("break", 1.3, -3)
+		a.club = null
+		c.queue_free()
+
+func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> void:
+	var inc := Fighter.mirror(aim)
+	var z := Fighter.zone(inc)
+	var dir := a.global_basis.z
+	var arm := d.guard_arm(inc)
+	if arm != "":
+		# 막았다. 하지만 막은 팔은 조금씩 망가진다
+		var at: Vector3 = d.part["fist_" + arm].global_position + dir * -0.2
+		_harm(d, "arm_" + arm, v.part * (0.45 if strong else 0.30), 0.0)
+		d.knock += dir * (5.0 if strong else 2.5)
+		if not strong: a.hurt(a.aim, 0.28, 2.0)
+		fx.sound("block", 0.85 if strong else 1.1, 0 if strong else -3)
+		fx.sparks(at, -dir + Vector3(0, 0.6, 0), d.glow.lerp(Color.WHITE, 0.4), 50, 11.0)
+		fx.flash(at, d.glow, 8.0)
+		fx.ring(at, dir, d.glow, 1.0, 0.2)
+		fx.hitstop(0.08 if strong else 0.05)
+		fx.shake(0.45 if strong else 0.3)
+		return
+	var missing := d.gone.has(z)
+	var at := d.anchor("core" if missing and not z.begins_with("leg") else z)
+	if missing: v.core *= 2.0    # 부위가 없으면 속살을 맞는다
+	d.hurt(inc, 0.52 if strong else 0.30, 7.5 if strong else 4.0)
+	d.hit_flash()
+	fx.sound("hit", 0.85 if strong else 1.15, 3 if strong else 0)
+	fx.sparks(at, dir + Vector3(0, 0.35, 0), Color(1.0, 0.55, 0.18), 120 if strong else 60, 16.0 if strong else 12.0)
+	fx.flash(at, Color(1.0, 0.72, 0.4), 18.0 if strong else 10.0)
+	fx.ring(at, dir, Color(1.0, 0.7, 0.4), 1.6 if strong else 1.0, 0.22)
+	fx.debris(at, dir, d.m_main, 6 if strong else 2)
+	fx.hitstop(0.13 if strong else 0.07)
+	fx.shake(0.85 if strong else 0.5)
+	fx.punch = 6.0 if strong else 3.0
+	if strong: hud.flash_white(0.15)
+	_harm(d, "" if missing else z, v.part, v.core)
+
+func _harm(d: Fighter, p: String, amount: float, core: float) -> void:
+	d.core = maxf(d.core - core, 0.0)
+	if p != "" and not d.gone.has(p):
+		d.hp[p] = maxf(d.hp[p] - amount, 0.0)
+		if d.hp[p] <= 0.0: _break_off(d, p)
+	d.show_harm()
+	if d.core <= 0.0: _finish(d)
+
+func _break_off(d: Fighter, p: String) -> void: # 너무 맞아서 저절로 떨어진다. 바닥에 남으니 아무나 주울 수 있다
+	var at := d.anchor(p)
+	var gt: Transform3D = d.part["head" if p == "head" else ("pauldron_" + p.right(1))].global_transform
+	var t := d.lose(p)
+	if t: _spill(t, gt, d.global_basis * Vector3(randf_range(-2, 2), 5, -2.5))
+	fx.sound("break", 1.0, 2)
+	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 110, 14.0)
+	fx.smoke(at, 8)
+	fx.hitstop(0.15)
+	var whose := "내 " if d == me else "상대 "
+	var label: String = {head = "머리", arm_l = "왼팔", arm_r = "오른팔", leg_l = "왼다리", leg_r = "오른다리"}[p]
+	hud.say(whose + label + (" 고장!" if p.begins_with("leg") else " 떨어짐!"), "느려지고 대시를 못 한다" if p.begins_with("leg") else "", Color(1.0, 0.6, 0.2), 1.2)
+
+func _spill(t: TornPart, gt: Transform3D, v: Vector3) -> void:
+	add_child(t)
+	t.launch(gt, v)
+	if t.is_arm: arms_on_floor.append(t)
+
+func _on_grab(a: Fighter) -> void:
+	var d := a.foe
+	if a.dist() > 4.0 or d.state in ["dash", "ko", "attack", "held"]: return
+	var inc := Fighter.mirror(a.swing_aim)
+	var z := Fighter.zone(inc)
+	if d.tearable(z):
+		d._end_action()
+		a.stop_seq()
+		a.state = "wrench"
+		a.wrench_part = z
+		a.wrench = 0.0
+		a.wrench_t = 2.0
+		d.state = "held"
+		fx.sound("block", 0.7)
+		return
+	# 멀쩡한 부위면 방어를 풀고 밀쳐낸다
+	d.hurt(inc, 0.75, 5.0)
+	fx.sound("block", 0.65)
+	fx.sparks(d.anchor("core"), a.global_basis.z, Color(1, 0.8, 0.4), 40, 9.0)
+	fx.hitstop(0.08)
+	fx.shake(0.4)
+	hud.say("방어 풀림!", "", Color(0.98, 0.78, 0.22), 0.6)
+	_harm(d, "" if d.gone.has(z) else z, 10.0, 2.0)
+
+func _wrench_tick(a: Fighter, dt: float) -> void:
+	if a.state != "wrench": return
+	var d := a.foe
+	var by_hand := a == me and auto == null
+	a.wrench += dt * (-0.10 if by_hand else 0.72)
+	a.wrench = maxf(a.wrench, 0.0)
+	a.wrench_t -= dt
+	# 바짝 붙는다
+	var gap := a.dist() - 3.2
+	a.position += a.global_basis.z * gap * minf(dt * 8.0, 1.0)
+	_creak -= dt
+	if _creak <= 0.0:
+		_creak = 0.22
+		fx.sound("creak", 0.8 + a.wrench * 0.7, -3)
+		fx.sparks(d.anchor(a.wrench_part), Vector3.UP, Color(1.0, 0.8, 0.4), 10 + int(a.wrench * 26), 7.0)
+		fx.shake(0.12 + a.wrench * 0.2)
+	if a.wrench >= 1.0: _tear(a, d, a.wrench_part)
+	elif a.wrench_t <= 0.0:
+		a.state = "free"
+		d.state = "free"
+		a.hurt(a.aim, 0.45, 5.0)
+		d.knock += -d.global_basis.z * 3.0
+		hud.say("버텼다!" if d == me else "뿌리쳤다", "", Color(0.7, 0.9, 1.0), 0.8)
+
+func _tear(a: Fighter, d: Fighter, p: String) -> void:
+	var at := d.anchor(p)
+	var gt: Transform3D = d.part["head" if p == "head" else ("pauldron_" + p.right(1))].global_transform
+	var dir := a.global_basis.z
+	a.state = "free"
+	d.state = "free"
+	var t := d.lose(p)
+	if p == "head" or a.club: _spill(t, gt, -dir * 2.0 + Vector3(0, 7, 0))
+	else: a.take(t)
+	d.hurt(Fighter.ZONES[p], 1.0, 9.0)
+	var s := -1.0 if a.club_hand == "r" else 1.0
+	a.play_seq([ # 뜯은 걸 치켜든다
+		[0.14, "out", Mech.pose({"hips": Vector3(0, 2.1, -0.35), "cr": Vector3(-0.3, 0.5 * s, 0), a.club_hand: Vector3(1.4 * s, 4.7, -0.2)}), ""],
+		[0.34, "io", Mech.pose({"hips": Vector3(0, 2.1, -0.3), "cr": Vector3(-0.2, 0.45 * s, 0), a.club_hand: Vector3(1.4 * s, 4.8, 0.1)}), ""]])
+	fx.sound("tear", 1.0, 4)
+	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 200, 19.0)
+	fx.sparks(at, -dir, d.glow, 80, 12.0)
+	fx.flash(at, Color(1.0, 0.8, 0.5), 22.0)
+	fx.ring(at, dir, Color(1.0, 0.75, 0.4), 2.2, 0.3)
+	fx.debris(at, -dir * 0.5, d.m_main, 12)
+	fx.debris(at, -dir * 0.5, d.m_frame, 8)
+	fx.smoke(at, 10)
+	fx.hitstop(0.20)
+	fx.slowmo(0.75)
+	fx.shake(1.0)
+	fx.punch = 11.0
+	hud.flash_white(0.35)
+	hud.say("뜯었다!" if a == me else "뜯겼다!", "", Color(1.0, 0.7, 0.15), 1.3)
+	_harm(d, "", 0.0, 12.0)
+
+func _finish(d: Fighter) -> void:
+	if over: return
+	over = true
+	d.ko()
+	d.impact.connect(func(k): if k == &"thud":
+		fx.sound("hit", 0.6, -2); fx.smoke(d.position, 18); fx.shake(0.5))
+	fx.slowmo(1.6)
+	hud.say("승리" if d == foe else "패배", "R  다시 하기", Color.WHITE, 999.0)
+
+# ---------------------------------------------------------------- 매 프레임
+func _process(delta: float) -> void:
+	var dt := delta / maxf(Engine.time_scale, 0.001)
+	_t += dt
+	if started and not over:
+		if auto: auto.tick(delta)
+		else: me.move = _wasd()
+		brain.tick(delta)
+		_wrench_tick(me, delta)
+		_wrench_tick(foe, delta)
+	else:
+		me.move = Vector2.ZERO
+		foe.move = Vector2.ZERO
+	# 서로 겹치지 않게
+	var to := foe.position - me.position
+	if to.length() < 3.2 and not over:
+		var push := to.normalized() * (3.2 - to.length()) * 0.5
+		me.position -= push
+		foe.position += push
+	for t in arms_on_floor.duplicate():
+		if not is_instance_valid(t) or t.holder:
+			arms_on_floor.erase(t)
+			continue
+		if t.thrown_by: # 날아가는 팔
+			var d: Fighter = t.thrown_by.foe
+			if t.global_position.distance_to(d.anchor("core")) < 1.7 and d.state != "dash" and d.state != "ko":
+				var by: Fighter = t.thrown_by
+				t.thrown_by = null
+				t.vel = -t.vel * 0.2 + Vector3(0, 5, 0)
+				land(by, d, by.aim, {part = 42.0, core = 11.0}, true)
+	_drip(me, delta)
+	_drip(foe, delta)
+	fx.tick(dt)
+	hud.tick(dt)
+	_camera(dt)
+
+func _drip(f: Fighter, dt: float) -> void: # 잘린 자리와 망가진 부위에서 튀는 불꽃
+	f._drip -= dt
+	if f._drip > 0.0: return
+	f._drip = randf_range(0.25, 0.8)
+	for p in f.hp:
+		if f.gone.has(p) or f.ratio(p) <= Fighter.TEAR_AT:
+			if randf() < 0.5: continue
+			var at := f.anchor(p)
+			if f.gone.has(p) and p.begins_with("arm"): at = f.part["upper_" + p.right(1)].global_position
+			elif p == "head" and f.gone.has(p): at = f.part.head.global_position
+			fx.sparks(at, Vector3.UP, Color(1.0, 0.75, 0.35), 9, 5.0)
+
+func _camera(dt: float, snap := false) -> void:
+	var f := foe.position - me.position
+	f.y = 0.0
+	var gap := f.length()
+	f = f.normalized()
+	var right := f.cross(Vector3.UP)
+	_zoom = lerpf(_zoom, 1.0 if me.state == "wrench" or me.state == "held" or over else 0.0, 1.0 - exp(-dt * 5.0))
+	var at := me.position - f * lerpf(4.1, 2.2, _zoom) + right * lerpf(4.9, 5.6, _zoom) + Vector3.UP * lerpf(4.0, 3.2, _zoom)
+	var to := me.position + f * gap * lerpf(0.68, 0.5, _zoom) + right * lerpf(0.5, 0.0, _zoom) + Vector3.UP * 2.75
+	var k := 1.0 if snap else 1.0 - exp(-dt * 7.0)
+	cam_at = cam_at.lerp(at, k)
+	cam_to = cam_to.lerp(to, k)
+	var o := Vector3.ZERO if snap else fx.shake_offset()
+	cam.look_at_from_position(cam_at + o * 0.5, cam_to + o * 0.3)
+	cam.rotate_object_local(Vector3.BACK, o.x * 0.08)
+	cam.fov = 54.0 - (0.0 if snap else fx.punch)
+
+# ---------------------------------------------------------------- 자동 시연 (-- --demo)
+func _demo() -> void:
+	seed(11)
+	auto = Brain.new()
+	auto.me = me
+	auto.game = self
+	auto.aggression = 1.7
+	auto.read = 0.6
+	brain.read = 0.4
+	foe.hp.arm_r = 62.0
+	begin()
+	while not over and _t < 19.0: await get_tree().process_frame
+	await get_tree().create_timer(2.0, true, false, true).timeout
+	get_tree().quit()

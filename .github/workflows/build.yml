@@ -1,0 +1,42 @@
+# main에 올릴 때마다 윈도우 실행 파일을 만들어 Releases의 latest에 넣는다
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
+env:
+  GODOT: 4.5.2
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 고도 설치
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          gh release download "$GODOT-stable" -R godotengine/godot -p "Godot_v$GODOT-stable_linux.x86_64.zip" -p "Godot_v$GODOT-stable_export_templates.tpz"
+          unzip -q ./*linux.x86_64.zip
+          unzip -q ./*.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv templates "$HOME/.local/share/godot/export_templates/$GODOT.stable"
+          sudo mv "Godot_v$GODOT-stable_linux.x86_64" /usr/local/bin/godot
+      - name: 오류 검사와 내보내기
+        run: |
+          set -o pipefail
+          mkdir -p build
+          godot --headless --import --path . 2>&1 | tee build.log
+          godot --headless --path . --export-release Windows build/MechBrawl.exe 2>&1 | tee -a build.log
+          ! grep -E "SCRIPT ERROR|Parse Error" build.log
+          test -s build/MechBrawl.exe
+          cd build && zip MechBrawl-windows.zip MechBrawl.exe
+      - name: Releases에 올리기
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --target "$GITHUB_SHA" --title "최신 빌드" --notes "main의 최신 윈도우 빌드. 압축을 풀고 MechBrawl.exe를 실행한다."
+          gh release upload latest build/MechBrawl-windows.zip --clobber
