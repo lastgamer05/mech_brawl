@@ -18,6 +18,7 @@ const HOT := Color(1.0, 0.95, 0.72)
 const HIT := Color(1.0, 0.36, 0.04)
 const ICE := Color(0.62, 0.86, 1.0)
 const TEAR := Color(1.0, 0.62, 0.08)
+const JET := Color(0.34, 0.32, 0.28)   # 추진기 분사. 뜻이 있는 세 색(주황, 흰빛, 호박)과 겹치지 않는 뼈색
 
 const BURST_SHADER := "
 shader_type spatial;
@@ -57,7 +58,7 @@ var _sparks: Array[Dictionary] = []
 var _smokes: Array[Dictionary] = []
 var _rings: Array[Dictionary] = []
 var _shields: Array[Dictionary] = []
-var _bursts: Array[Dictionary] = []  # 순서대로 약, 강, 뜯기
+var _bursts: Array[Dictionary] = []  # 순서대로 약, 강, 뜯기, 속도형의 바늘
 var _lights: Array[Dictionary] = []
 var _back: Array[Dictionary] = []    # 로봇 뒤에 서는 충격 배경
 var arena: Arena
@@ -181,13 +182,67 @@ func tear(at: Vector3, pull: Vector3, col: Color) -> void:
 	sparks(at, pull + Vector3(0, 0.8, 0), Color(1.0, 0.6, 0.2), 48, 18.0)
 	sparks(at, -pull, col, 18, 11.0)
 
-func _burst(i: int, at: Vector3, travel: Vector3, sec: float, hot: Color, edge: Color) -> void:
+# ---------------------------------------------------------------- 유형별 무게감
+# 걷는 내내 나는 효과라 작게 둔다. 먼지와 불꽃은 자리가 남을 때만 쓰고, 흔들림은 쌓이지 않는다.
+# 화면이 어두워지는 배경과 히트스톱은 여기서 쓰지 않는다. kind는 Kinds의 "std", "swift", "heavy"
+
+## 발을 디뎠다. at = 발 위치, mine = 내 로봇인지(상대 발소리는 조금 작다)
+func step(kind: String, at: Vector3, mine: bool) -> void:
+	var far := 0.0 if mine else -2.0
+	match kind:
+		"heavy":
+			sound("step_heavy", 1.0, -10.0 + far)
+			_dust(at, 6, Vector3.UP, 88.0, 2.2)
+			_rumble(0.26 if mine else 0.20)
+		"swift": sound("step_swift", 1.0, -24.0 + far)
+		_: sound("step", 1.0, -13.0 + far)
+
+## 휘두른다
+func swing(kind: String, strong: bool) -> void:
+	match kind:
+		"heavy": sound("swing_heavy", 0.80 if strong else 1.0, 3.0 if strong else 0.0)
+		"swift": sound("swing_swift", 0.80 if strong else 1.10, 0.0 if strong else -2.0)
+		_: sound("whoosh", 0.75 if strong else 1.15, -2.0)
+
+## 대시를 시작했다. at = 로봇의 바닥 위치, dir = 나아가는 쪽
+func dash(kind: String, at: Vector3, dir: Vector3) -> void:
+	var back := -dir.normalized()
+	match kind:
+		"heavy": # 바닥을 밀어내며 먼지가 뒤로 낮게 깔린다
+			sound("dash_heavy", 1.0, -1.0)
+			_dust(Vector3(at.x, 0.25, at.z) + back * 0.4, 10, back + Vector3(0, 0.2, 0), 50.0, 5.0, 0.9)
+			_rumble(0.42)
+		"swift": # 등 높이에서 뒤로 곧게 뿜는다
+			sound("dash_swift", 1.0, -8.0)
+			sparks(at + back * 0.6 + Vector3(0, 2.7, 0), back + Vector3(0, -0.25, 0), JET, 18, 10.0, true, 14.0)
+			_dust(Vector3(at.x, 0.2, at.z) + back * 0.6, 4, back, 25.0, 5.0)
+		_: sound("whoosh", 1.35, -12.0)
+
+## 맞혔다. hit()와 함께 부르면 그 위에 유형의 차이만 얹는다
+func strike(kind: String, at: Vector3, travel: Vector3, strong: bool) -> void:
+	match kind:
+		"heavy": # 깊고 무겁게: 느리게 퍼지는 두 번째 고리, 발밑까지 눌린 먼지
+			sound("strike_heavy", 0.85 if strong else 1.15, 3.0 if strong else -1.0)
+			ring(at, travel, HIT, 2.9 if strong else 1.7, 0.46 if strong else 0.34)
+			_dust(Vector3(at.x, 0.2, at.z), 9 if strong else 5, Vector3.UP, 88.0, 3.8 if strong else 2.4, 1.3 if strong else 0.8)
+			shake(0.15 if strong else 0.10)
+		"swift": # 날카롭고 짧게: 몸을 꿰뚫는 가는 바늘
+			sound("strike_swift", 0.90 if strong else 1.15, -3.0 if strong else -6.0)
+			_burst(3, at, travel, 0.17 if strong else 0.13, Color.WHITE, HIT, 1.0 if strong else 0.72)
+
+func _rumble(v: float) -> void: trauma = maxf(trauma, v)   # 더하지 않고 바닥값만 준다. 걸음이 쌓여 화면이 떨리지 않게
+
+func _dust(at: Vector3, amount: int, dir: Vector3, spread: float, speed: float, wide := 0.45) -> void: # 낮게 깔리고 빨리 사라지는 먼지
+	if _smokes.filter(func(s): return s.t >= s.sec).size() < 2: return # 한 자리는 늘 부서지는 연기를 위해 남긴다
+	_puff(at, amount, dir, spread, speed, 0.65, wide, Color(1.25, 1.2, 1.1, 1.5))
+
+func _burst(i: int, at: Vector3, travel: Vector3, sec: float, hot: Color, edge: Color, size := 1.0) -> void:
 	var b := _bursts[i]
 	var z := (cam.global_position - at).normalized() if cam else Vector3.BACK
 	var y := travel - z * travel.dot(z)          # 화면에 비친 방향
 	if y.length() < 0.15: y = Vector3.UP - z * z.y
 	y = y.normalized()
-	b.n.global_transform = Transform3D(Basis(y.cross(z), y, z), at)
+	b.n.global_transform = Transform3D(Basis(y.cross(z), y, z), at).scaled_local(Vector3.ONE * size)
 	b.t = 0.0
 	b.sec = sec
 	b.m.set_shader_parameter("hot", hot)
@@ -196,7 +251,7 @@ func _burst(i: int, at: Vector3, travel: Vector3, sec: float, hot: Color, edge: 
 	b.n.visible = true
 
 ## minor = 장식용. 빈 자리가 없으면 중요한 불꽃을 뺏지 않고 그냥 건너뛴다
-func sparks(at: Vector3, dir: Vector3, col: Color, amount: int, speed: float, minor := false) -> void:
+func sparks(at: Vector3, dir: Vector3, col: Color, amount: int, speed: float, minor := false, spread := 38.0) -> void:
 	var s := _take(_sparks, not minor)
 	if s.is_empty(): return
 	var p: CPUParticles3D = s.n
@@ -204,6 +259,7 @@ func sparks(at: Vector3, dir: Vector3, col: Color, amount: int, speed: float, mi
 	s.sec = 0.55
 	p.amount = amount
 	p.direction = dir
+	p.spread = spread
 	p.initial_velocity_min = speed * 0.25
 	p.initial_velocity_max = speed
 	p.color = col
@@ -212,12 +268,22 @@ func sparks(at: Vector3, dir: Vector3, col: Color, amount: int, speed: float, mi
 	p.restart()
 
 func smoke(at: Vector3, amount := 10) -> void:
+	_puff(at, amount, Vector3.UP, 85.0, 2.6, 1.2, 0.0, Color.WHITE)
+
+func _puff(at: Vector3, amount: int, dir: Vector3, spread: float, speed: float, life: float, wide: float, col: Color) -> void:
 	var s := _take(_smokes, false)
 	if s.is_empty(): return
 	var p: CPUParticles3D = s.n
 	s.t = 0.0
-	s.sec = 1.3
+	s.sec = life + 0.1
 	p.amount = mini(amount, 10)
+	p.lifetime = life
+	p.color = col
+	p.emission_box_extents = Vector3(wide, 0.04, wide)   # 처음부터 퍼져 있어야 멈춘 순간에 공처럼 뭉쳐 보이지 않는다
+	p.direction = dir
+	p.spread = spread
+	p.initial_velocity_min = speed * 0.23
+	p.initial_velocity_max = speed
 	p.global_position = at
 	p.visible = true
 	p.restart()
@@ -386,6 +452,7 @@ func _build_smokes() -> void:
 		p.explosiveness = 0.95
 		p.direction = Vector3.UP
 		p.spread = 85.0
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 		p.initial_velocity_min = 0.6
 		p.initial_velocity_max = 2.6
 		p.damping_min = 2.0
@@ -470,7 +537,7 @@ func _build_bursts() -> void:
 	var sh := Shader.new()
 	sh.code = BURST_SHADER
 	# 가시 수, 퍼지는 각도, 길이, 굵기, 안쪽 빈 반지름(로봇이 가려지지 않게 가운데를 비운다)
-	for k in [[6, 38.0, 2.1, 0.16, 0.25], [11, 60.0, 3.4, 0.22, 0.40], [18, 180.0, 4.0, 0.20, 0.75]]:
+	for k in [[6, 38.0, 2.1, 0.16, 0.25], [11, 60.0, 3.4, 0.22, 0.40], [18, 180.0, 4.0, 0.20, 0.75], [3, 6.0, 7.0, 0.10, 0.10]]:
 		var m := ShaderMaterial.new()
 		m.shader = sh
 		m.render_priority = 2
