@@ -15,7 +15,7 @@ const ZONES := {head = 90.0, arm_r = 18.0, leg_r = -54.0, leg_l = -126.0, arm_l 
 const TEAR_AT := 0.55                # 남은 내구도가 이 비율 이하면 뜯을 수 있다
 const GUARD_WIDTH := 43.0            # 이 각도 안이면 막는다
 const COST := {light = 13.0, heavy = 24.0, grab = 16.0, dash = 20.0}
-const PARRY := 0.15                  # 강공격이 닿기 전 이 시간 안에 같은 방향으로 강공격을 누르면 받아친다
+const PARRY := 0.30                  # 강공격이 닿기 전 이 시간 안에 같은 방향으로 강공격을 누르면 받아친다
 const PARRY_STUN := 1.0              # 받아쳐진 쪽이 휘청이는 시간
 const OPEN_TIME := 1.2               # 받아쳐진 팔을 뜯을 수 있는 시간. 멀쩡한 팔도 뜯긴다
 const FRESH_GRIP := 0.75             # 멀쩡한 팔을 뜯을 때의 힘. 1보다 작을수록 버티기 쉽다
