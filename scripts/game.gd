@@ -437,6 +437,8 @@ func _camera(dt: float, snap := false) -> void:
 	_zoom = lerpf(_zoom, 1.0 if me.state == "wrench" or me.state == "held" or over else 0.0, 1.0 - exp(-dt * 5.0))
 	var at := me.position - f * lerpf(3.9, 2.2, _zoom) + right * lerpf(4.9, 5.6, _zoom) + Vector3.UP * lerpf(3.1, 2.7, _zoom)
 	var view: Vector3 = me.st.view * (1.0 - _zoom)
+	var wide := get_viewport().get_visible_rect().size
+	view.x *= clampf((wide.x / wide.y - 1.0) / 0.5, 0.0, 1.0)   # 좁은 창에서는 내 로봇이 화면 밖으로 밀리지 않게
 	at += right * view.x + Vector3.UP * view.y - f * view.z
 	var to := me.position + f * gap * lerpf(0.68, 0.5, _zoom) + right * lerpf(0.5, 0.0, _zoom) + Vector3.UP * 2.75
 	var k := 1.0 if snap else 1.0 - exp(-dt * 7.0)

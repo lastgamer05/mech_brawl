@@ -12,12 +12,22 @@ var hud: Hud
 var k := 1.0                         # 세로로 긴 창에서는 화면이 통째로 줄어드니 그만큼 키운다
 var _clock := 0.0
 var _pick := ""
+var _go: Control                     # "클릭해서 시작". 이것만 깜빡이므로 따로 둔다
+var _seen := []                      # 마지막으로 그린 내용. 바뀔 때만 다시 그린다
+var _pts := PackedVector2Array()     # 막대 조각은 모아서 한 번에 그린다
+var _cols := PackedColorArray()
+var _idx := PackedInt32Array()
 var _snap := 0.0                     # 고른 순간 괄호가 조여 든다
 
 func _init(h: Hud) -> void:
 	hud = h
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_go = Control.new()
+	_go.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_go.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_go.draw.connect(func(): _put(_go_at(), "클릭해서 시작", 19, Hud.BONE, 0, _go))
+	add_child(_go)
 
 func tick(dt: float) -> void:
 	visible = not hud.game.started
@@ -27,7 +37,14 @@ func tick(dt: float) -> void:
 	if _pick != hud.game.me.kind:
 		_pick = hud.game.me.kind
 		_snap = 1.0
+	_go.modulate.a = 0.75 + 0.25 * sin(_clock * 4.0)
+	var now := [_pick, hud.game.foe.kind, size, _snap]
+	if now == _seen: return
+	_seen = now
 	queue_redraw()
+	_go.queue_redraw()
+
+func _go_at() -> Vector2: return Vector2(size.x - 30.0 - CARD * 1.5 * k + 20.0 * k, size.y - 18.0 * k)
 
 func _draw() -> void:
 	k = clampf(size.y / 850.0, 1.0, 1.6)
@@ -42,7 +59,6 @@ func _draw() -> void:
 		_card(Vector2(x + i * CARD * k, y), Kinds.ORDER[i], str(i + 1), Kinds.ORDER[i] == _pick)
 	var mid := x + CARD * 1.5 * k
 	_put(Vector2(mid - 20.0 * k, size.y - 18.0 * k), "A  D  유형 바꾸기", 15, Color(Hud.BONE, 0.7), 1)
-	_put(Vector2(mid + 20.0 * k, size.y - 18.0 * k), "클릭해서 시작", 19, Color(Hud.BONE, 0.75 + 0.25 * sin(_clock * 4.0)))
 	# 상대
 	var foe := Vector2(size.x - 138.0 - 218.0 * k, 66.0)
 	_card(foe, hud.game.foe.kind, "상대", true, false)
@@ -57,6 +73,8 @@ func _draw() -> void:
 		var at := Vector2(right - 190.0 * k, 470.0 + i * 25.0 * k) if tall else tips + Vector2(i % 2 * 180.0, 184.0 + i / 2 * 25.0)
 		_put(at, KEYS[i][0], 14, Hud.BONE)
 		_put(at + Vector2(68.0 * k, 0), KEYS[i][1], 14, Color(Hud.BONE, 0.62))
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _idx, _pts, _cols)
+	_pts.clear(); _cols.clear(); _idx.clear()
 
 ## 유형 한 칸: 이름, 한 줄 설명, 막대 셋. 고른 칸만 밝고 조준 괄호가 걸린다
 func _card(p: Vector2, kind: String, mark: String, on: bool, frame := true) -> void:
@@ -95,11 +113,11 @@ func _tip(p: Vector2, title: String, text: String, icon: int) -> void:
 
 # ---------------------------------------------------------------- 그리기 도구
 ## align 0은 왼쪽 맞춤, 1은 오른쪽 맞춤
-func _put(p: Vector2, t: String, s: int, c: Color, align := 0) -> void:
+func _put(p: Vector2, t: String, s: int, c: Color, align := 0, on: Control = self) -> void:
 	var px := int(s * k)
 	if align == 1: p.x -= hud.bold.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
-	draw_string_outline(hud.bold, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 5, Color(0.01, 0.015, 0.025, 0.6 * c.a))
-	draw_string(hud.bold, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
+	on.draw_string_outline(hud.bold, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 5, Color(0.01, 0.015, 0.025, 0.6 * c.a))
+	on.draw_string(hud.bold, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, c)
 
 func _bar(p: Vector2, w: float, h: float, r: float, col: Color) -> void:
 	var n := 10
@@ -112,7 +130,10 @@ func _bar(p: Vector2, w: float, h: float, r: float, col: Color) -> void:
 
 func _slab(p: Vector2, w: float, h: float, col: Color) -> void:
 	var lean := Vector2(-h * 0.45, h)
-	draw_colored_polygon(PackedVector2Array([p, p + Vector2(w, 0), p + Vector2(w, 0) + lean, p + lean]), col)
+	var n := _pts.size()
+	_pts.append_array([p, p + Vector2(w, 0), p + Vector2(w, 0) + lean, p + lean])
+	_cols.append_array([col, col, col, col])
+	_idx.append_array([n, n + 1, n + 2, n, n + 2, n + 3])
 
 func _line(a: Vector2, b: Vector2, col: Color, w: float) -> void:
 	draw_line(a, b, Color(col, col.a * 0.16), w * 3.6 * k)
