@@ -62,11 +62,11 @@ func tick(dt: float) -> void:
 		return
 	if _saw == 0.0: _goal = _pick()
 	if _wait > 0.0 or d > me.reach() + 0.5 or me.stamina < 25.0: return
-	_wait = randf_range(0.5, 1.5) / aggression
+	_wait = randf_range(0.5, 1.5) / (aggression * me.st.ai_rush)
 	var z := Fighter.zone(Fighter.mirror(_goal))
 	if me.diff(me.aim, _goal) > 25.0: me.aim = _goal
 	if foe.tearable(z) and d < 4.1 and randf() < 0.85 or foe.guard_arm(Fighter.mirror(_goal)) != "" and randf() < 0.4: me.grab()
-	else: me.attack(randf() < 0.35)
+	else: me.attack(randf() < me.st.ai_heavy)
 
 func _pick() -> float: # 약해진 부위와 상대가 안 막는 쪽을 좋아한다
 	var best := 90.0

@@ -8,6 +8,7 @@ extends Mech
 signal struck(who: Fighter)          # 주먹이 닿을 타이밍
 signal grabbed(who: Fighter)
 signal stepped(who: Fighter, at: Vector3)
+signal dashed(who: Fighter)
 
 # ---- 밸런스 값은 전부 여기 ----
 const PART_HP := {head = 85.0, arm_l = 80.0, arm_r = 80.0, leg_l = 110.0, leg_r = 110.0}
@@ -24,6 +25,7 @@ const REACH := 4.1
 const CLUB_REACH := 5.2
 
 var foe: Fighter
+var st := Kinds.of("std")             # 내 유형의 능력치 배율
 var core := 100.0
 var hp := PART_HP.duplicate()
 var gone := {}
@@ -79,6 +81,7 @@ var _m_hot := _overlay_mat()
 var _m_wind := _overlay_mat()
 
 func _ready() -> void:
+	st = Kinds.of(kind)
 	free_move = true
 	super()
 	part.shield.queue_free()
@@ -170,7 +173,7 @@ func grab() -> bool:
 	var d := _dir(aim)
 	var reachy := Vector3(d.x * 0.5, 3.2 + d.y * 0.8, 2.6)
 	play_seq([
-		[0.26, "out", pose({"hips": Vector3(0, 1.95, -0.1), "cr": Vector3(0.05, 0, 0), "l": Vector3(1.3, 3.5, 0.5), "r": Vector3(-1.3, 3.5, 0.5)}), "lunge"],
+		[0.26 * st.tempo, "out", pose({"hips": Vector3(0, 1.95, -0.1), "cr": Vector3(0.05, 0, 0), "l": Vector3(1.3, 3.5, 0.5), "r": Vector3(-1.3, 3.5, 0.5)}), "lunge"],
 		[0.12, "in", pose({"hips": Vector3(0, 1.9, 0.6), "cr": Vector3(0.35, 0, 0), "l": reachy + Vector3(0.45, 0, 0), "r": reachy - Vector3(0.45, 0, 0)}), "grab"],
 		[0.45, "io", pose({}), ""]])
 	return true
@@ -181,6 +184,7 @@ func dash(dir: Vector2) -> bool:
 	dash_t = 0.30
 	if dir.length() < 0.1: dir = Vector2(0, -1)
 	dash_dir = global_basis * Vector3(-dir.x, 0, dir.y).normalized()
+	dashed.emit(self)
 	return true
 
 ## 바닥의 팔을 줍는다
@@ -229,8 +233,9 @@ func _swing_seq() -> Array:
 	var d := _dir(swing_aim)
 	var slow := 1.0
 	var w := 0.60 if heavy else 0.36
-	var rec := 0.34 if heavy else 0.20
+	var rec: float = (0.34 if heavy else 0.20) * st.tempo
 	if club: slow = 1.2
+	slow *= st.tempo
 	_kick = ""
 	var want := "r" if cos(deg_to_rad(swing_aim)) >= -0.05 else "l"
 	if d.y < -0.4 and not club or arms() == 0:
@@ -241,7 +246,7 @@ func _swing_seq() -> Array:
 		var s := -1.0 if want == "r" else 1.0
 		var other_hand := "l" if want == "r" else "r"
 		var high := lerpf(1.0, 2.5, clampf((d.y + 1.0) * 0.5, 0, 1))
-		if ratio("leg_" + want) <= 0.0: slow = 1.4
+		if ratio("leg_" + want) <= 0.0: slow = 1.4 * st.tempo
 		return [
 			[w * slow, "out", pose({"hips": Vector3(-0.50 * s, 2.15, -0.25), "hr": Vector3(-0.1, 0.7 * s, 0.22 * s), "cr": Vector3(0.15, -0.5 * s, 0.35 * s), "head": Vector3(0.1, 0, -0.2 * s), "f" + want: Vector3(1.65 * s, 1.45, -0.7), want: Vector3(1.9 * s, 3.9, 0.3), other_hand: Vector3(-1.5 * s, 2.7, 1.0)}), "lunge"],
 			[0.11, "in", pose({"hips": Vector3(-0.2 * s, 2.1, 0.6), "hr": Vector3(-0.22, -0.4 * s, 0.1 * s), "cr": Vector3(-0.1, 0.5 * s, 0), "f" + want: Vector3(d.x * 0.3, high, 2.7), "l": Vector3(1.3, 3.2, 0.3), "r": Vector3(-1.3, 3.2, 0.3)}), "strike"],
@@ -324,7 +329,7 @@ func hurt(incoming: float, sec: float, push: float, power := 1.0) -> void:
 	_end_action()
 	state = "stun"
 	stun = sec
-	knock += -global_basis.z * push
+	knock += -global_basis.z * push / st.weight
 	var d := _dir(incoming)
 	var k := power
 	var down := smoothstep(0.35, 1.0, d.y)      # 위에서 맞으면 짓눌리고
@@ -534,12 +539,12 @@ func _process(dt: float) -> void:
 	var want := Vector3.ZERO
 	match state:
 		"free":
-			want = global_basis * Vector3(-move.x, 0, move.y).limit_length(1.0) * SPEED * light
+			want = global_basis * Vector3(-move.x, 0, move.y).limit_length(1.0) * SPEED * st.speed * light
 			if move.y < 0.0: want *= 0.8
 			if limping(): want *= 0.55
-			stamina = minf(stamina + dt * 27.0 * light, 100.0)
+			stamina = minf(stamina + dt * 27.0 * st.regen * light, 100.0)
 		"dash":
-			want = dash_dir * 12.5
+			want = dash_dir * 12.5 * lerpf(1.0, st.speed, 0.6)
 			dash_t -= dt
 			if dash_t <= 0.0: state = "free"
 		"attack", "grab":

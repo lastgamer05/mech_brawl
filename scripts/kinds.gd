@@ -6,15 +6,17 @@ extends RefCounted
 ## speed  걷기와 대시      tempo  동작에 걸리는 시간(클수록 느리다)
 ## regen  기력 회복        weight 무게(맞았을 때 덜 밀린다)
 ## grip   뜯는 힘
+##
+## ai_rush  AI가 얼마나 자주 덤비나      ai_heavy  AI가 강공격을 섞는 비율
 
 const ORDER: Array[String] = ["std", "swift", "heavy"]
 const LIST := {
 	std = {name = "표준형", line = "모난 데 없이 고르다",
-		power = 1.0, tough = 1.0, speed = 1.0, tempo = 1.0, regen = 1.0, weight = 1.0, grip = 1.0},
+		power = 1.0, tough = 1.0, speed = 1.0, tempo = 1.0, regen = 1.0, weight = 1.0, grip = 1.0, ai_rush = 1.0, ai_heavy = 0.35},
 	swift = {name = "속도형", line = "빠르게 파고들지만 잘 부서진다",
-		power = 0.78, tough = 0.80, speed = 1.30, tempo = 0.84, regen = 1.20, weight = 0.75, grip = 0.85},
+		power = 0.82, tough = 0.85, speed = 1.30, tempo = 0.84, regen = 1.20, weight = 0.75, grip = 0.85, ai_rush = 1.25, ai_heavy = 0.22},
 	heavy = {name = "중장형", line = "느리지만 한 방이 무겁다",
-		power = 1.35, tough = 1.30, speed = 0.76, tempo = 1.20, regen = 0.88, weight = 1.50, grip = 1.20},
+		power = 1.35, tough = 1.30, speed = 0.76, tempo = 1.20, regen = 0.88, weight = 1.50, grip = 1.20, ai_rush = 0.90, ai_heavy = 0.50},
 }
 
 static func of(k: String) -> Dictionary: return LIST.get(k, LIST.std)

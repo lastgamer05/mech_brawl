@@ -71,9 +71,13 @@ func _make(kind: String, at: Vector3, yaw: float, a: Color, b: Color, g: Color) 
 	f.struck.connect(_on_strike)
 	f.grabbed.connect(_on_grab)
 	f.stepped.connect(func(who, p):
-		fx.sound("step", 1.0, -13 if who == me else -15)
+		_feel("step", [who.kind, p, who == me])
 		if who.state == "dash": fx.smoke(p, 5))
+	f.dashed.connect(func(who): _feel("dash", [who.kind, who.global_position, who.dash_dir]))
 	return f
+
+func _feel(what: String, args: Array) -> void: # 유형마다 다른 무게감
+	if fx and fx.has_method(what): fx.callv(what, args)
 
 func begin() -> void:
 	started = true
@@ -147,7 +151,7 @@ func _on_strike(a: Fighter) -> void:
 		arms_on_floor.append(t)
 		fx.sound("whoosh", 0.7, 2)
 		return
-	fx.sound("whoosh", 0.75 if a.heavy else 1.15, -2)
+	_feel("swing", [a.kind, a.heavy])
 	if d.state == "ko": return
 	if a.dist() > a.reach():
 		a.whiff()
@@ -158,6 +162,7 @@ func _on_strike(a: Fighter) -> void:
 		hud.say("회피!" if d == me else "피했다", "", Color(0.7, 0.9, 1.0), 0.5)
 		return
 	var v: Dictionary = (HEAVY if a.heavy else LIGHT).duplicate()
+	for k in v: v[k] *= a.st.power
 	if a.club:
 		v.part *= 1.5; v.core *= 1.6
 		a.club.uses -= 1
@@ -183,7 +188,7 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 		# 막았다. 하지만 막은 팔은 조금씩 망가진다
 		d.flash_part("arm_" + arm, Fx.ICE, 0.16)
 		_harm(d, "arm_" + arm, v.part * (0.45 if strong else 0.30), 0.0)
-		d.knock += dir * (5.0 if strong else 2.5)
+		d.knock += dir * (5.0 if strong else 2.5) / d.st.weight
 		if d.state != "ko": d.brace(arm, inc, strong)
 		if not strong: a.bounce(0.28, 2.0)
 		else: a.rebound()
@@ -206,6 +211,7 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	fx.sound("hit", 0.85 if strong else 1.15, 2 if strong else 0)
 	fx.sound("boom", 0.85 if strong else 1.25, 4 if strong else -3)
 	fx.hit(at, travel, 1 if strong else 0)
+	_feel("strike", [a.kind, at, travel, strong])
 	fx.hitstop(0.18 if strong else 0.10)
 	fx.shake(0.85 if strong else 0.45)
 	fx.punch = 9.0 if strong else 3.5
@@ -243,6 +249,8 @@ func _pop(what: String, args: Array) -> void: # UI 쪽 표시는 있으면 부�
 	if hud.has_method(what): hud.callv(what, args)
 
 func _harm(d: Fighter, p: String, amount: float, core: float) -> void:
+	amount /= d.st.tough
+	core /= d.st.tough
 	d.core = maxf(d.core - core, 0.0)
 	if p != "" and not d.gone.has(p):
 		var could := d.tearable(p)
@@ -285,7 +293,7 @@ func _on_grab(a: Fighter) -> void:
 		z = d.open_part
 		a.swing_aim = Fighter.mirror(Fighter.ZONES[z])
 	if d.exposed(z):
-		a.grip = 1.0 if d.tearable(z) else Fighter.FRESH_GRIP
+		a.grip = (1.0 if d.tearable(z) else Fighter.FRESH_GRIP) * a.st.grip
 		d.open_part = ""
 		d._end_action()
 		a.stop_seq()
