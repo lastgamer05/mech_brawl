@@ -33,6 +33,7 @@
 - 로봇 정면은 **+Z**, 로봇의 왼쪽이 **+X**
 - 각도는 "내가 본 화면" 기준(오른쪽 0, 위 90). 내 공격 각도 A는 상대에게 `mirror(A)` = 180-A로 들어온다
 - `Engine.time_scale`로 히트스톱을 건다. 카메라와 UI는 `delta / time_scale`로 움직인다
+- 받아치기(패링): 상대 강공격이 닿기 `PARRY`초 전 안에 같은 방향으로 강공격을 누르면 `_parry`로 들어간다. 보상은 피해가 아니라 팔이 열리는 것(`open_part`)이고, 멀쩡한 팔도 뜯을 수 있다. AI 확률은 `brain.parry`
 - `state`: free attack grab wrench held stun dash ko
 - GDScript 딕셔너리에서 `a = 1`과 `"a": 1` 표기를 한 중괄호 안에 섞으면 파싱 오류가 난다
 

@@ -43,7 +43,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.game = self
 	add_child(hud)
-	hud.help.text = "마우스 이동  막을 방향, 때릴 방향\n좌클릭  약공격     우클릭  강공격\nE  잡기 (망가진 부위면 뜯기)     F  팔 줍기, 던지기\nWASD  이동     스페이스  대시\nH  방향 표시 끄기     R  다시 하기     Esc  마우스 풀기\n\n클릭해서 시작"
+	hud.help.text = "마우스 이동  막을 방향, 때릴 방향\n좌클릭  약공격     우클릭  강공격\n상대 강공격이 닿기 직전 같은 방향으로 우클릭  받아치기\nE  잡기 (망가진 부위면 뜯기)     F  팔 줍기, 던지기\nWASD  이동     스페이스  대시\nH  방향 표시 끄기     R  다시 하기     Esc  마우스 풀기\n\n클릭해서 시작"
 	_camera(1.0, true)
 	if "--demo" in OS.get_cmdline_user_args(): _demo()
 
@@ -84,13 +84,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			if not started: begin()
 			return
-		if me.state == "wrench": me.wrench += 0.05
+		if me.state == "wrench": me.wrench += 0.05 * me.grip
 		elif e.button_index == MOUSE_BUTTON_LEFT: me.attack(false)
 		elif e.button_index == MOUSE_BUTTON_RIGHT: me.attack(true)
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		if me.state == "wrench":
 			var out := Vector2(cos(deg_to_rad(me.swing_aim)), -sin(deg_to_rad(me.swing_aim)))
-			me.wrench += maxf(e.relative.dot(out), 0.0) / 1100.0
+			me.wrench += maxf(e.relative.dot(out), 0.0) / 1100.0 * me.grip
 		elif me.state == "held":
 			foe.wrench = maxf(foe.wrench - e.relative.length() / 3200.0, 0.0)
 		else:
@@ -155,6 +155,9 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	var inc := Fighter.mirror(aim)
 	var z := Fighter.zone(inc)
 	var dir := a.global_basis.z
+	if strong and a.state == "attack" and a._at_strike and d.parrying(inc):
+		_parry(a, d, inc)
+		return
 	var arm := d.guard_arm(inc)
 	var seen := inc if d == me else aim     # 내 화면에서 본 각도
 	if arm != "":
@@ -192,6 +195,26 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	_pop("hit_pop", [seen, strong, d == me])
 	_harm(d, "" if missing else z, v.part, v.core)
 
+## 강공격을 받아쳤다. 피해는 없지만 휘두른 팔이 열려 바로 뜯을 수 있다.
+func _parry(a: Fighter, d: Fighter, inc: float) -> void:
+	var side := Fighter._dir(inc)
+	var at := d.global_position + d.global_basis * Vector3(side.x * 0.95, 3.35 + side.y * 0.95, 1.55)
+	var out := (d.global_basis * Vector3(side.x * 0.9, side.y * 0.6, 1.0)).normalized()
+	d.deflect(inc)
+	a.parried()
+	if a.open_part != "": a.flash_part(a.open_part, Hud.AMBER, Fighter.OPEN_TIME)
+	fx.sound("clang", 0.62, 5)
+	fx.sound("boom", 1.5, -2)
+	fx.block(at, out, true)
+	fx.ring(at, out, Hud.AMBER, 3.4, 0.35)
+	fx.sparks(at, out, Color(1.0, 0.85, 0.5), 22, 15.0)
+	fx.hitstop(0.16)
+	fx.shake(0.5)
+	fx.punch = 6.0
+	if d == me: hud.say("받아쳤다!", "E  팔 뜯기" if a.open_part != "" else "", Hud.AMBER, 0.9)
+	else: hud.say("받아쳐졌다", "", Hud.ICE, 0.8)
+	_pop("block_pop", [inc if d == me else Fighter.mirror(inc), true, d == me])
+
 ## 주먹이 지나가는 방향. 때린 쪽의 반대로, 조금은 뒤로
 func _travel(d: Fighter, inc: float) -> Vector3:
 	var s := Fighter._dir(inc)
@@ -214,7 +237,9 @@ func _harm(d: Fighter, p: String, amount: float, core: float) -> void:
 func _break_off(d: Fighter, p: String) -> void: # 너무 맞아서 저절로 떨어진다. 바닥에 남으니 아무나 주울 수 있다
 	var at := d.anchor(p)
 	var gt: Transform3D = d.part["head" if p == "head" else ("pauldron_" + p.right(1))].global_transform
+	var held := d.club
 	var t := d.lose(p)
+	_dropped(d, held)
 	if t: _spill(t, gt, d.global_basis * Vector3(randf_range(-2, 2), 5, -2.5))
 	fx.sound("break", 1.0, 2)
 	fx.sparks(at, Vector3.UP, Color(1.0, 0.6, 0.2), 26, 12.0)
@@ -223,6 +248,9 @@ func _break_off(d: Fighter, p: String) -> void: # 너무 맞아서 저절로 떨
 	var whose := "내 " if d == me else "상대 "
 	var label: String = PART_NAME[p]
 	hud.say(whose + label + (" 고장!" if p.begins_with("leg") else " 떨어짐!"), "느려지고 대시를 못 한다" if p.begins_with("leg") else "", Color(1.0, 0.6, 0.2), 1.2)
+
+func _dropped(d: Fighter, held: TornPart) -> void: # 팔이 떨어지며 놓친 무기도 다시 주울 수 있어야 한다
+	if held and d.club == null: arms_on_floor.append(held)
 
 func _spill(t: TornPart, gt: Transform3D, v: Vector3) -> void:
 	add_child(t)
@@ -234,7 +262,12 @@ func _on_grab(a: Fighter) -> void:
 	if a.dist() > 4.0 or d.state in ["dash", "ko", "attack", "held"]: return
 	var inc := Fighter.mirror(a.swing_aim)
 	var z := Fighter.zone(inc)
-	if d.tearable(z):
+	if d.open_part != "": # 받아쳐서 열린 팔은 어느 쪽을 겨눠도 잡힌다
+		z = d.open_part
+		a.swing_aim = Fighter.mirror(Fighter.ZONES[z])
+	if d.exposed(z):
+		a.grip = 1.0 if d.tearable(z) else Fighter.FRESH_GRIP
+		d.open_part = ""
 		d._end_action()
 		a.stop_seq()
 		a.state = "wrench"
@@ -259,7 +292,7 @@ func _wrench_tick(a: Fighter, dt: float) -> void:
 	if a.state != "wrench": return
 	var d := a.foe
 	var by_hand := a == me and auto == null
-	a.wrench += dt * (-0.10 if by_hand else 0.72)
+	a.wrench += dt * (-0.10 if by_hand else 0.72 * a.grip)
 	a.wrench = maxf(a.wrench, 0.0)
 	a.wrench_t -= dt
 	# 바짝 붙는다
@@ -285,7 +318,9 @@ func _tear(a: Fighter, d: Fighter, p: String) -> void:
 	var dir := a.global_basis.z
 	a.state = "free"
 	d.state = "free"
+	var held := d.club
 	var t := d.lose(p)
+	_dropped(d, held)
 	if p == "head" or a.club: _spill(t, gt, -dir * 2.0 + Vector3(0, 7, 0))
 	else: a.take(t)
 	d.hurt(Fighter.ZONES[p], 1.0, 9.0, 2.0)

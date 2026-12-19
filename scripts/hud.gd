@@ -143,12 +143,12 @@ func _draw() -> void:
 		var pop := 1.0 + 0.6 * exp(-u * 16.0)
 		_text(_screen(_tag.at) + Vector2(0, -_tag.up - 18 * u), _tag.text, int(_tag.size * pop), Color(_tag.col, 1.0 - smoothstep(0.6, 1.0, u)))
 	var z := Fighter.zone(Fighter.mirror(me.aim))
-	if show_ring and me.state == "free" and foe.tearable(z) and not foe.state in ["held", "attack", "grab"]: # 지금 겨눈 부위를 뜯을 수 있다
+	if show_ring and me.state == "free" and foe.exposed(z) and not foe.state in ["held", "attack", "grab"]: # 지금 겨눈 부위를 뜯을 수 있다
 		_text(c + _out(me.aim) * (RING + 46) + Vector2(0, 8), "E 뜯기", 22, AMBER)
-	if foe.state == "grab" and _time_to(foe, ["grab"]) >= 0.0:
+	if foe.state == "grab" and foe.time_to(["grab"]) >= 0.0:
 		_text(c + Vector2(0, -RING - 40), "잡기", 30, AMBER)
 		_text(c + Vector2(0, -RING - 16), "스페이스로 피하기", 18, BONE)
-	elif foe.state == "attack" and me.state == "free" and _time_to(foe, ["strike"]) >= 0.0:
+	elif foe.state == "attack" and me.state == "free" and foe.time_to(["strike"]) >= 0.0:
 		var inc := Fighter.mirror(foe.swing_aim)
 		if Fighter.diff(me.aim, inc) <= Fighter.GUARD_WIDTH and me.guard_arm(inc) == "": _text(c + _out(inc) * (RING - 44) + Vector2(0, 8), "막을 팔 없음", 18, HOT)
 	if me.state == "wrench" or me.state == "held":
@@ -180,36 +180,30 @@ func _draw_lines() -> void:
 	_telegraph(c, me, foe)
 
 # ---------------------------------------------------------------- 공격 예고
-## 상대 동작에서 타격 순간까지 남은 시간. 이미 때렸거나 때리는 동작이 아니면 -1.
-func _time_to(f: Fighter, events: Array) -> float:
-	if not f.busy: return -1.0
-	var left := maxf(f._dur - f._t, 0.0)
-	if f._event in events: return left
-	for k in f._seq:
-		left += k[0]
-		if k[3] in events: return left
-	return -1.0
-
 func _telegraph(c: Vector2, me: Fighter, foe: Fighter) -> void:
 	if foe.state == "grab":
-		var left := _time_to(foe, ["grab"])
+		var left := foe.time_to(["grab"])
 		if left >= 0.0: _draw_grab(c, left)
 		return
 	if foe.state != "attack": return
-	var left := _time_to(foe, ["strike", "throw"])
+	var left := foe.time_to(["strike", "throw"])
 	if left < 0.0: return
 	if me.gone.has("head") and int(_clock / 0.09) % 3 != 0: return # 머리를 잃으면 예고가 깜빡인다
-	var throwing := _time_to(foe, ["throw"]) >= 0.0
+	var throwing := foe.time_to(["throw"]) >= 0.0
 	# 던지기는 놓는 순간의 조준으로 날아오고, 막는 쪽에는 강공격으로 친다
 	var inc := Fighter.mirror(foe.aim if throwing else foe.swing_aim)
-	_draw_attack(c, inc, left, foe.heavy or throwing, me.guard_arm(inc) != "")
+	_draw_attack(c, inc, left, foe.heavy or throwing, me.guard_arm(inc) != "", foe.heavy and not throwing and me.arms() > 0)
 
 ## 들어오는 방향에서 달아오른 호가 원으로 조여 온다. 원에 닿는 순간 맞는다.
 ## 약공격은 좁은 호 하나, 강공격은 넓고 굵은 호 세 겹. 막을 수 있으면 차갑게 식고 원에 빗장이 걸린다.
-func _draw_attack(c: Vector2, inc: float, left: float, strong: bool, blocked: bool) -> void:
+func _draw_attack(c: Vector2, inc: float, left: float, strong: bool, blocked: bool, parry: bool) -> void:
 	var col := ICE if blocked else (HOT_HEAVY if strong else HOT)
 	var half := 36.0 if strong else 21.0
 	var r := RING + 6.0 + left * TELE_SPEED
+	if parry: # 받아치는 선: 호가 이 안에 들어온 동안 우클릭하면 받아친다
+		var now := left <= Fighter.PARRY
+		if now: col = AMBER
+		_beam(c, RING + 6.0 + Fighter.PARRY * TELE_SPEED, inc, half + 6.0, Color(AMBER, 1.0 if now else 0.6), 5.0 if now else 2.0)
 	var near := 1.0 - clampf(left / 0.5, 0.0, 1.0)      # 가까울수록 밝다
 	_sector(c, inc, half, RING, r, Color(col, 0.10 if blocked else 0.50), Color(col, 0.0 if blocked else 0.14))
 	_beam(c, r, inc, half, Color(col, 0.75 + 0.25 * near), 8.0 if strong else 5.0)

@@ -15,6 +15,10 @@ const ZONES := {head = 90.0, arm_r = 18.0, leg_r = -54.0, leg_l = -126.0, arm_l 
 const TEAR_AT := 0.55                # 남은 내구도가 이 비율 이하면 뜯을 수 있다
 const GUARD_WIDTH := 43.0            # 이 각도 안이면 막는다
 const COST := {light = 13.0, heavy = 24.0, grab = 16.0, dash = 20.0}
+const PARRY := 0.15                  # 강공격이 닿기 전 이 시간 안에 같은 방향으로 강공격을 누르면 받아친다
+const PARRY_STUN := 1.0              # 받아쳐진 쪽이 휘청이는 시간
+const OPEN_TIME := 1.2               # 받아쳐진 팔을 뜯을 수 있는 시간. 멀쩡한 팔도 뜯긴다
+const FRESH_GRIP := 0.75             # 멀쩡한 팔을 뜯을 때의 힘. 1보다 작을수록 버티기 쉽다
 const SPEED := 3.6
 const REACH := 4.1
 const CLUB_REACH := 5.2
@@ -42,6 +46,10 @@ var club_tilt := 0.0
 var wrench_part := ""
 var wrench := 0.0
 var wrench_t := 0.0
+var grip := 1.0                      # 지금 뜯는 힘
+var open_part := ""                  # 받아쳐져서 잠깐 뜯길 수 있는 팔
+var open_t := 0.0
+var swing_t := 0.0                   # 휘두르기 시작한 뒤 지난 시간
 var trail: Trail
 var charge := 0.0
 
@@ -101,8 +109,23 @@ func arms() -> int: return int(has_arm("l")) + int(has_arm("r"))
 func ratio(p: String) -> float: return 0.0 if gone.has(p) else hp[p] / PART_HP[p]
 func limping() -> bool: return gone.has("leg_l") or gone.has("leg_r")
 func tearable(p: String) -> bool: return not gone.has(p) and not p.begins_with("leg") and ratio(p) <= TEAR_AT
+func exposed(p: String) -> bool: return tearable(p) or (open_part == p and not gone.has(p))
 func reach() -> float: return CLUB_REACH if club else REACH
 func dist() -> float: return Vector2(global_position.x - foe.global_position.x, global_position.z - foe.global_position.z).length()
+
+## 이 각도로 들어오는 강공격을 받아칠 수 있는 순간인가
+func parrying(incoming: float) -> bool:
+	return state == "attack" and heavy and swing_t <= PARRY and arms() > 0 and diff(swing_aim, incoming) <= GUARD_WIDTH
+
+## 다음 타격까지 남은 시간. 때리는 동작이 아니거나 이미 때렸으면 -1.
+func time_to(events: Array) -> float:
+	if not busy: return -1.0
+	var left := maxf(_dur - _t, 0.0)
+	if _event in events: return left
+	for k in _seq:
+		left += k[0]
+		if k[3] in events: return left
+	return -1.0
 
 ## 이 각도로 들어오는 공격을 막을 팔. 없으면 "".
 func guard_arm(incoming: float) -> String:
@@ -134,6 +157,7 @@ func attack(is_heavy: bool) -> bool:
 	if state != "free" or not _pay("heavy" if is_heavy else "light"): return false
 	state = "attack"
 	heavy = is_heavy
+	swing_t = 0.0
 	swing_aim = aim
 	play_seq(_swing_seq())
 	_wind_up()
@@ -177,6 +201,7 @@ func take(t: TornPart) -> void:
 func throw_club() -> TornPart:
 	if state != "free" or club == null: return null
 	state = "attack"
+	heavy = false                        # 던지는 동작으로는 받아칠 수 없다
 	swing_side = club_hand
 	var s := -1.0 if club_hand == "r" else 1.0
 	play_seq([
@@ -339,6 +364,27 @@ func bounce(sec: float, push: float) -> void: # 약공격: 잠깐 굳는다
 	if _at_strike: s.push_front([0.01, "out", cur.duplicate(), ""])   # 화면이 멈추는 동안은 닿은 자세를 유지한다
 	play_seq(s)
 
+## 받아쳤다. 하던 강공격을 거두고 들어온 팔을 쳐낸 뒤 바로 움직일 수 있다.
+func deflect(incoming: float) -> void:
+	_end_action()
+	state = "free"
+	stamina = minf(stamina + COST.heavy, 100.0)
+	var d := _dir(incoming)
+	var n := "l" if d.x > 0.0 else "r"
+	if not has_arm(n): n = "r" if n == "l" else "l"
+	var s := 1.0 if n == "l" else -1.0
+	play_seq([
+		[0.05, "out", pose({"hips": Vector3(0, 1.95, 0.35), "cr": Vector3(0.1, -0.5 * s, 0), n: Vector3(d.x * 0.9, 3.4 + d.y * 0.9, 2.0)}), ""],
+		[0.16, "out", pose({"hips": Vector3(0, 2.0, 0.4), "cr": Vector3(0.05, 0.6 * s, 0), n: Vector3(d.x * 2.0 + 0.4 * s, 3.5 + d.y * 1.2, 1.2)}), ""]])
+
+## 받아쳐졌다. 휘두른 팔이 활짝 열려 잠깐 뜯길 수 있다. 발차기였으면 같은 쪽 팔이 열린다.
+func parried() -> void:
+	var n := swing_side
+	if not has_arm(n): n = "r" if n == "l" else "l"
+	bounce(PARRY_STUN, 1.0)
+	open_part = "arm_" + n if has_arm(n) else ""
+	open_t = OPEN_TIME
+
 func rebound() -> void: # 강공격: 남은 동작의 길이는 그대로 두고 자세만 바꾼다
 	if not _at_strike or _seq.is_empty(): return
 	_seq[0] = [_seq[0][0], "out", _recoil(), _seq[0][3]]
@@ -480,6 +526,10 @@ func _process(dt: float) -> void:
 	var to := foe.global_position - global_position
 	to.y = 0.0
 	if state != "ko": rotation.y = lerp_angle(rotation.y, atan2(to.x, to.z), 1.0 - exp(-dt * 9.0))
+	if state == "attack": swing_t += dt
+	if open_part != "":
+		open_t -= dt
+		if open_t <= 0.0: open_part = ""
 	var light := 1.0 + 0.14 * (2 - arms())                     # 팔을 잃으면 가벼워진다
 	var want := Vector3.ZERO
 	match state:
