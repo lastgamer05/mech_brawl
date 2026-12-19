@@ -29,6 +29,7 @@ var lag := [100.0, 100.0]
 var _clock := 0.0
 var _edge_power := 0.0
 var _jolt := [0.0, 0.0]              # 맞으면 체력 막대가 덜컥 흔들린다
+var _glitch := 0.0                   # 강하게 맞으면 내 화면이 잠깐 지직거린다
 var _lock := 0.0                     # 막은 순간 방향 표시가 번쩍인다
 var _pts := PackedVector2Array()     # 막대와 인형은 조각이 많아서 삼각형으로 모아 한 번에 그린다
 var _cols := PackedColorArray()
@@ -115,7 +116,8 @@ func tick(dt: float) -> void:
 	white.color.a = move_toward(white.color.a, 0.0, dt * 5.0)
 	_msg_t -= dt
 	if _msg_t <= 0.0: msg.text = ""; sub.text = ""
-	noise.visible = game.me.gone.has("head") and not game.over
+	_glitch -= dt
+	noise.visible = (game.me.gone.has("head") or (_glitch > 0.0 and Engine.time_scale >= 0.1)) and not game.over
 	var f := [game.me, game.foe]
 	for i in 2:
 		lag[i] = move_toward(lag[i], f[i].core, dt * 30.0)
@@ -238,6 +240,7 @@ func hit_pop(angle: float, strong: bool, mine: bool) -> void:
 	_jolt[0 if mine else 1] = 1.0 if strong else 0.55
 	if mine:
 		edge.set_shader_parameter("from", _out(angle))
+		if strong: _glitch = 0.36   # 앞의 0.18초는 화면이 멈춰 있어 보이지 않는다
 		_edge_power = 0.65 if strong else 0.45
 
 func tag(at: Vector3, t: String, col: Color, size := 26, sec := 0.55, up := 46.0) -> void:

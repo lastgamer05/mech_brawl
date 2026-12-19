@@ -79,7 +79,9 @@ func _ready() -> void:
 		_chips.append(MechMesh.plate(s, 0.015))
 
 ## 히트스톱: 잠깐 시간을 거의 멈춘다. 무거운 기술일수록 길게.
-func hitstop(sec: float) -> void: _stop = maxf(_stop, sec)
+func hitstop(sec: float) -> void:
+	_stop = maxf(_stop, sec)
+	Engine.time_scale = 0.02      # 바로 다음 프레임부터 멈춘다. 한 프레임만 늦어도 주먹이 이미 떨어져 보인다
 func slowmo(sec: float) -> void: _slow = sec
 func shake(v: float) -> void: trauma = minf(trauma + v, 1.0)
 

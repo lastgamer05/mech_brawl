@@ -184,7 +184,7 @@ func land(a: Fighter, d: Fighter, aim: float, v: Dictionary, strong: bool) -> vo
 	fx.sound("hit", 0.85 if strong else 1.15, 2 if strong else 0)
 	fx.sound("boom", 0.85 if strong else 1.25, 4 if strong else -3)
 	fx.hit(at, travel, 1 if strong else 0)
-	fx.hitstop(0.13 if strong else 0.07)
+	fx.hitstop(0.18 if strong else 0.10)
 	fx.shake(0.85 if strong else 0.45)
 	fx.punch = 9.0 if strong else 3.5
 	fx.kick = travel * (0.45 if strong else 0.15)
