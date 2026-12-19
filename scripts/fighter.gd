@@ -288,7 +288,7 @@ func _reach_for_contact() -> void:
 	var at: Vector3
 	if arm != "": at = foe.part["fist_" + arm].global_position.lerp(foe.part["fore_" + arm].global_position, 0.4)
 	else: at = foe.anchor("core" if foe.gone.has(z) and not z.begins_with("leg") else z) + from * 0.22
-	at += (global_position - foe.global_position).normalized() * 0.30         # 장갑 겉면
+	at += (global_position - foe.global_position).normalized() * (0.30 + st.knuckle)   # 장갑 겉면
 	var to := to_local(at)
 	var key: String = ("f" if _kick != "" else "") + swing_side
 	_to[key] = to

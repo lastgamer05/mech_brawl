@@ -21,6 +21,8 @@
 ## 파일
 - `scripts/game.gd` 입력, 판정(`land`, `_harm`, `_tear`), 카메라
 - `scripts/fighter.gd` 로봇의 상태와 동작. **밸런스 값은 맨 위 상수에 모여 있다**
+- `scripts/kinds.gd` 로봇 유형(표준형, 속도형, 중장형)의 능력치 배율. 생김새는 `mech.gd`, 소리와 효과는 `fx.gd`의 `step`/`swing`/`dash`/`strike`가 유형별로 나눈다
+- `scripts/select_view.gd` 시작 화면(유형 고르기, 조작 설명)
 - `scripts/mech.gd` 로봇 조립, 재질, 2관절 IK, 자세 재생. 안의 `MOVES`는 예전 턴제용이라 지금은 쓰지 않는다
 - `scripts/mech_mesh.gd` 모서리 깎인 장갑판 메시
 - `scripts/brain.gd` AI. `reaction` 반응 시간, `read` 막을 확률

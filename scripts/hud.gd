@@ -21,7 +21,6 @@ var white: ColorRect
 var noise: ColorRect
 var msg: Label
 var sub: Label
-var help: Label                      # 예전 조작 설명. 지금은 SelectView가 대신하므로 보이지 않는다
 var select: SelectView
 var _msg_t := 0.0
 var show_ring := true
@@ -76,8 +75,6 @@ func _ready() -> void:
 	add_child(root)
 	msg = _label(58, 0.13)
 	sub = _label(21, 0.245)
-	help = _label(21, 0.40)
-	help.visible = false
 	select = SelectView.new(self)
 	add_child(select)
 	white = ColorRect.new()

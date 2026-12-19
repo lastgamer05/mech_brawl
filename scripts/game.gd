@@ -39,7 +39,6 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.game = self
 	add_child(hud)
-	hud.help.text = "마우스 이동  막을 방향, 때릴 방향\n좌클릭  약공격     우클릭  강공격\n상대 강공격이 닿기 직전 같은 방향으로 우클릭  받아치기\nE  잡기 (망가진 부위면 뜯기)     F  팔 줍기, 던지기\nWASD  이동     스페이스  대시\nH  방향 표시 끄기     R  다시 하기     Esc  마우스 풀기\n\n클릭해서 시작"
 	_camera(1.0, true)
 	if "--demo" in OS.get_cmdline_user_args(): _demo()
 
@@ -81,7 +80,6 @@ func _feel(what: String, args: Array) -> void: # 유형마다 다른 무게감
 
 func begin() -> void:
 	started = true
-	hud.help.text = ""
 	hud.say("시작", "", Color.WHITE, 0.8)
 
 # ---------------------------------------------------------------- 입력
@@ -438,6 +436,8 @@ func _camera(dt: float, snap := false) -> void:
 	var right := f.cross(Vector3.UP)
 	_zoom = lerpf(_zoom, 1.0 if me.state == "wrench" or me.state == "held" or over else 0.0, 1.0 - exp(-dt * 5.0))
 	var at := me.position - f * lerpf(3.9, 2.2, _zoom) + right * lerpf(4.9, 5.6, _zoom) + Vector3.UP * lerpf(3.1, 2.7, _zoom)
+	var view: Vector3 = me.st.view * (1.0 - _zoom)
+	at += right * view.x + Vector3.UP * view.y - f * view.z
 	var to := me.position + f * gap * lerpf(0.68, 0.5, _zoom) + right * lerpf(0.5, 0.0, _zoom) + Vector3.UP * 2.75
 	var k := 1.0 if snap else 1.0 - exp(-dt * 7.0)
 	cam_at = cam_at.lerp(at, k)
