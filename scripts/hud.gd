@@ -21,7 +21,8 @@ var white: ColorRect
 var noise: ColorRect
 var msg: Label
 var sub: Label
-var help: Label
+var help: Label                      # 예전 조작 설명. 지금은 SelectView가 대신하므로 보이지 않는다
+var select: SelectView
 var _msg_t := 0.0
 var show_ring := true
 var warn := 0.0
@@ -76,6 +77,9 @@ func _ready() -> void:
 	msg = _label(58, 0.13)
 	sub = _label(21, 0.245)
 	help = _label(21, 0.40)
+	help.visible = false
+	select = SelectView.new(self)
+	add_child(select)
 	white = ColorRect.new()
 	white.color = Color(1, 1, 1, 0)
 	white.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -122,6 +126,7 @@ func tick(dt: float) -> void:
 	for i in 2:
 		lag[i] = move_toward(lag[i], f[i].core, dt * 30.0)
 		_jolt[i] = move_toward(_jolt[i], 0.0, dt * 3.5)
+	select.tick(dt)
 	root.queue_redraw()
 	lines.queue_redraw()
 
@@ -301,6 +306,10 @@ func _side(f: Fighter, x: float, d: float, i: int, col: Color) -> void:
 	_cells(at, d, bw, 18, lag[i] / 100.0, Color(1.0, 0.95, 0.85), 10)
 	_cells(at, d, bw, 18, f.core / 100.0, col.lerp(Color(1.0, 0.95, 0.9), j * 0.8), 10, false)
 	_cells(at + Vector2(-d * 9.0, 23), d, bw * 0.62, 5, f.stamina / 100.0, Color(BONE, 0.85) if f.stamina > 25 else HOT_HEAVY, 1)
+	var kind: String = Kinds.of(f.kind).name # 체력 막대 안쪽 끝 아래에 작게
+	var px := int(15 * clampf(root.size.y / 850.0, 1.0, 1.6))
+	var tw := bold.get_string_size(kind, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	if game.started: root.draw_string(bold, Vector2(x + d * bw - (tw if d > 0.0 else 0.0), 47.0 + px), kind, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color(BONE, 0.85))
 	# 부위 상태 인형. 내 것은 뒷모습, 상대는 마주 본 모습이라 화면의 좌우와 같다
 	var o := Vector2(x + d * 44.0, 70)
 	var fl := 1.0 if i == 0 else -1.0
