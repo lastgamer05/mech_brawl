@@ -320,12 +320,12 @@ func _joint(to: Node3D, r: float, w: float, pos: Vector3) -> void:
 
 func _build() -> void:
 	_baked = _baked_kinds.get(kind, {})
-	_build_hips()
-	_build_chest()
-	_build_head()
+	# 유형마다 겉모양만 다르다. 관절 위치와 뼈 길이는 _apply()가 정하므로 어느 유형이나 같다.
+	var pre: String = {"swift": "_swift_", "heavy": "_heavy_"}.get(kind, "_build_")
+	for n in ["hips", "chest", "head"]: call(pre + n)
 	for s in [1, -1]:
-		_build_arm(s, "l" if s > 0 else "r")
-		_build_leg(s, "l" if s > 0 else "r")
+		call(pre + "arm", s, "l" if s > 0 else "r")
+		call(pre + "leg", s, "l" if s > 0 else "r")
 	if _baked.is_empty():
 		var made := {}
 		for x in _batch: made[String(x.name)] = _batch[x].map(func(b): return b.commit() if b.v.size() else null)
@@ -336,6 +336,25 @@ func _build() -> void:
 		if _baked[k][0]: _add(part[k], _baked[k][0], m_main, Vector3.ZERO)
 		if _baked[k][1]: _add(part[k], _baked[k][1], m_glow, Vector3.ZERO).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+func _lights(c: Node3D) -> void: # 가슴 코어 불빛과 방어막. 합치지 않고 따로 둔다
+	core_light = OmniLight3D.new()
+	core_light.position = Vector3(0, 0.74, 0.95)
+	core_light.omni_range = 2.2
+	core_light.light_color = glow
+	c.add_child(core_light)
+	var q := QuadMesh.new()
+	q.size = Vector2(2.9, 2.9)
+	var shield := _add(self, q, m_barrier, Vector3(0, 3.3, 1.85))
+	shield.set_meta("mech", true)
+	shield.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part["shield"] = shield
+
+func _jet(c: Node3D, r: float, h: float, pos: Vector3, deg: Vector3) -> void: # 추진 불꽃. 매 프레임 크기가 변한다
+	var j := _add(c, MechMesh.tube(r * 0.2, h, r), m_glow, pos, deg)
+	j.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	jets.append(j)
+
+# ---- 표준형
 func _build_hips() -> void:
 	var h := _part("hips")
 	_box(h, m_frame, Vector3(0.78, 0.34, 0.52), Vector3(0, 0.02, 0), Vector3.ZERO, 0.06)
@@ -363,11 +382,7 @@ func _build_chest() -> void:
 	_rod(c, m_frame, 0.25, 0.22, Vector3(0, 0.74, 0.50), Vector3(82, 0, 0), -1, 6)
 	_rod(c, m_steel, 0.20, 0.25, Vector3(0, 0.74, 0.51), Vector3(82, 0, 0), -1, 6)
 	_rod(c, m_glow, 0.145, 0.28, Vector3(0, 0.74, 0.52), Vector3(82, 0, 0), -1, 6)
-	core_light = OmniLight3D.new()
-	core_light.position = Vector3(0, 0.74, 0.95)
-	core_light.omni_range = 2.2
-	core_light.light_color = glow
-	c.add_child(core_light)
+	_lights(c)
 	for s in [1, -1]:
 		# 가슴 장갑: 안쪽으로 깎여 V자로 모인다
 		_box(c, m_main, Vector3(0.62, 0.56, 0.34), Vector3(0.54 * s, 0.80, 0.42), Vector3(-10, 20 * s, 7 * s), 0.07, Vector2(1.22, 0.72), Vector2(0.06 * s, -0.10))
@@ -383,19 +398,11 @@ func _build_chest() -> void:
 		_box(c, m_main, Vector3(0.42, 0.72, 0.34), Vector3(0.34 * s, 0.80, -0.56), Vector3(10, 0, 0), 0.06, Vector2(0.85, 0.8))
 		_rod(c, m_frame, 0.17, 0.26, Vector3(0.34 * s, 0.34, -0.66), Vector3(22, 0, 0), 0.12)
 		_rod(c, m_glow, 0.10, 0.27, Vector3(0.34 * s, 0.335, -0.665), Vector3(22, 0, 0))
-		var j := _add(c, MechMesh.tube(0.02, 0.7, 0.10), m_glow, Vector3(0.34 * s, -0.02, -0.84), Vector3(22, 0, 0))
-		j.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		jets.append(j)
+		_jet(c, 0.10, 0.7, Vector3(0.34 * s, -0.02, -0.84), Vector3(22, 0, 0))
 		_rod(c, m_steel, 0.075, 0.62, Vector3(0.60 * s, 1.36, -0.50), Vector3(-16, 0, -10 * s))
 		_rod(c, m_frame, 0.09, 0.14, Vector3(0.655 * s, 1.64, -0.58), Vector3(-16, 0, -10 * s))
 		# 어깨 축
 		_rod(c, m_frame, 0.24, 0.34, Vector3(0.90 * s, 0.98, 0), Vector3(0, 0, 90))
-	var q := QuadMesh.new()
-	q.size = Vector2(2.9, 2.9)
-	var shield := _add(self, q, m_barrier, Vector3(0, 3.3, 1.85))
-	shield.set_meta("mech", true)
-	shield.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	part["shield"] = shield
 	_box(c, m_frame, Vector3(0.22, 0.80, 0.24), Vector3(0, 0.80, -0.50), Vector3.ZERO, 0.04)
 	# 목깃
 	_box(c, m_frame, Vector3(0.50, 0.20, 0.46), Vector3(0, 1.18, 0.06), Vector3.ZERO, 0.05, Vector2(0.8, 0.8))
@@ -484,3 +491,221 @@ func _build_leg(s: int, n: String) -> void:
 	_box(f, m_main, Vector3(0.38, 0.28, 0.26), Vector3(0, -0.14, -0.28), Vector3.ZERO, 0.06, Vector2(0.8, 0.7))
 	for q in [1, -1]:
 		_box(f, m_sub, Vector3(0.06, 0.28, 0.32), Vector3(0.24 * q, -0.06, 0), Vector3.ZERO, 0.025, Vector2(1, 0.6))
+
+# ---- 속도형: 말벌 허리, 드러난 관절, 바깥으로 뻗은 뾰족한 어깨, 등 뒤로 길게 나온 추진기
+func _swift_hips() -> void:
+	var h := _part("hips")
+	_box(h, m_frame, Vector3(0.56, 0.24, 0.36), Vector3(0, 0.0, 0), Vector3.ZERO, 0.05)
+	_box(h, m_main, Vector3(0.10, 0.58, 0.16), Vector3(0, -0.12, 0.26), Vector3(10, 0, 0), 0.03, Vector2(3.2, 1.3))
+	_box(h, m_sub, Vector3(0.05, 0.34, 0.05), Vector3(0, -0.06, 0.37), Vector3(10, 0, 0), 0.015, Vector2(2.4, 1))
+	for s in [1, -1]:
+		# 뒤로 젖혀진 얇은 허리 날개
+		_box(h, m_main, Vector3(0.07, 0.74, 0.16), Vector3(0.70 * s, -0.16, -0.20), Vector3(26, 0, 10 * s), 0.025, Vector2(1, 2.6))
+		_rod(h, m_frame, 0.11, 0.22, Vector3(0.36 * s, -0.10, 0), Vector3(0, 0, 90))
+	var w := _part("waist")
+	_rod(w, m_frame, 0.13, 0.56, Vector3(0, 0.06, -0.02), Vector3.ZERO, -1.0, 12)
+	for i in 4:
+		_rod(w, m_steel if i % 2 else m_frame, 0.20 - i * 0.008, 0.055, Vector3(0, -0.12 + i * 0.11, -0.02), Vector3.ZERO, -1.0, 12)
+	for s in [1, -1]: _rod(w, m_steel, 0.03, 0.50, Vector3(0.22 * s, 0.07, 0.04), Vector3(0, 0, -14 * s), -1.0, 10)
+
+func _swift_chest() -> void:
+	var c := _part("chest")
+	_lights(c)
+	_box(c, m_frame, Vector3(0.52, 0.84, 0.46), Vector3(0, 0.64, 0), Vector3.ZERO, 0.07, Vector2(1.7, 1.15))
+	_box(c, m_main, Vector3(0.20, 0.40, 0.12), Vector3(0, 0.26, 0.30), Vector3(-18, 0, 0), 0.03, Vector2(1.9, 1.2))
+	# 코어: 세로로 긴 마름모
+	_rod(c, m_frame, 0.20, 0.20, Vector3(0, 0.78, 0.50), Vector3(82, 0, 0), -1.0, 4)
+	_rod(c, m_glow, 0.12, 0.26, Vector3(0, 0.78, 0.51), Vector3(82, 0, 0), -1.0, 4)
+	_box(c, m_sub, Vector3(0.08, 0.24, 0.12), Vector3(0, 1.06, 0.46), Vector3(-30, 0, 0), 0.025, Vector2(2.4, 1))
+	for s in [1, -1]:
+		# 뱃머리처럼 앞으로 모이는 가슴판
+		_box(c, m_main, Vector3(0.50, 0.46, 0.14), Vector3(0.34 * s, 0.88, 0.36), Vector3(-8, 40 * s, 16 * s), 0.04, Vector2(1.25, 0.7), Vector2(0.08 * s, -0.05))
+		_box(c, m_main, Vector3(0.34, 0.30, 0.08), Vector3(0.29 * s, 0.53, 0.32), Vector3(-16, 38 * s, 26 * s), 0.025, Vector2(1.4, 1))
+		_box(c, m_sub, Vector3(0.42, 0.05, 0.06), Vector3(0.36 * s, 0.655, 0.42), Vector3(-8, 40 * s, 20 * s), 0.015)
+		# 어깨까지는 살을 덜어낸 버팀대만 있다
+		_rod(c, m_frame, 0.10, 0.66, Vector3(0.74 * s, 0.98, 0), Vector3(0, 0, 90))
+		_rod(c, m_steel, 0.045, 0.62, Vector3(0.66 * s, 0.76, 0.02), Vector3(0, 0, -52 * s), -1.0, 10)
+		_rod(c, m_frame, 0.16, 0.12, Vector3(0.94 * s, 0.98, 0), Vector3(0, 0, 90))
+		_box(c, m_main, Vector3(0.40, 0.08, 0.34), Vector3(0.38 * s, 1.16, -0.06), Vector3(0, 0, -16 * s), 0.025, Vector2(0.8, 0.7))
+		# 길게 뒤로 빠진 추진기
+		_box(c, m_main, Vector3(0.26, 1.02, 0.34), Vector3(0.28 * s, 0.70, -0.62), Vector3(34, 0, 6 * s), 0.06, Vector2(0.55, 0.45))
+		_box(c, m_sub, Vector3(0.05, 0.70, 0.10), Vector3(0.28 * s, 0.80, -0.78), Vector3(34, 0, 6 * s), 0.02, Vector2(0.8, 0.6))
+		_rod(c, m_frame, 0.20, 0.30, Vector3(0.335 * s, 0.22, -0.94), Vector3(34, 0, 6 * s), 0.13, 16)
+		_rod(c, m_steel, 0.165, 0.31, Vector3(0.335 * s, 0.215, -0.945), Vector3(34, 0, 6 * s), 0.10, 16)
+		_rod(c, m_glow, 0.14, 0.32, Vector3(0.335 * s, 0.21, -0.95), Vector3(34, 0, 6 * s), 0.10, 16)
+		_jet(c, 0.15, 1.05, Vector3(0.39 * s, -0.36, -1.33), Vector3(34, 0, 6 * s))
+		# 방열 날: 위로 벌어진 두 줄
+		_box(c, m_frame, Vector3(0.035, 0.66, 0.24), Vector3(0.50 * s, 1.24, -0.56), Vector3(-34, 0, -30 * s), 0.012, Vector2(1, 0.3), Vector2(0, -0.08))
+
+func _swift_head() -> void:
+	# 앞으로 뾰족한 쐐기 머리. 가운데 능선을 따라 세로 틈 하나만 빛난다
+	var h := _part("head")
+	_rod(h, m_frame, 0.085, 0.26, Vector3(0, -0.06, -0.06), Vector3.ZERO, -1.0, 12)
+	_box(h, m_frame, Vector3(0.24, 0.26, 0.40), Vector3(0, 0.14, -0.02), Vector3.ZERO, 0.05, Vector2(0.9, 0.9))
+	for s in [1, -1]:
+		_box(h, m_main, Vector3(0.10, 0.30, 0.46), Vector3(0.115 * s, 0.15, 0.06), Vector3(6, -20 * s, 4 * s), 0.03, Vector2(0.7, 0.75), Vector2(-0.02 * s, -0.10))
+		_box(h, m_sub, Vector3(0.025, 0.07, 0.62), Vector3(0.155 * s, 0.30, -0.28), Vector3(16, 8 * s, 0), 0.01, Vector2(0.8, 0.7))
+	_box(h, m_main, Vector3(0.10, 0.10, 0.62), Vector3(0, 0.315, -0.08), Vector3(12, 0, 0), 0.03, Vector2(0.4, 0.8), Vector2(0, -0.06))
+	_box(h, m_glow, Vector3(0.036, 0.22, 0.05), Vector3(0, 0.16, 0.262), Vector3(-14, 0, 0), 0.01)
+
+func _swift_arm(s: int, n: String) -> void:
+	var pa := _part("pauldron_" + n)
+	# 바깥 위로 뻗은 가시 어깨
+	_box(pa, m_main, Vector3(0.26, 0.98, 0.52), Vector3(0.30 * s, 0.22, -0.04), Vector3(0, 0, -56 * s), 0.05, Vector2(0.16, 0.12), Vector2(0, -0.16))
+	_box(pa, m_sub, Vector3(0.05, 0.62, 0.16), Vector3(0.24 * s, 0.34, 0.0), Vector3(0, 0, -56 * s), 0.02, Vector2(0.5, 0.3), Vector2(0, -0.10))
+	_box(pa, m_main, Vector3(0.08, 0.34, 0.34), Vector3(0.23 * s, -0.10, 0), Vector3(0, 0, 10 * s), 0.025, Vector2(1, 1.3))
+	var u := _part("upper_" + n)
+	_joint(u, 0.17, 0.26, Vector3.ZERO)
+	_rod(u, m_frame, 0.085, 0.80, Vector3(0, -0.45, 0), Vector3.ZERO, -1.0, 12)
+	_rod(u, m_steel, 0.035, 0.62, Vector3(-0.10 * s, -0.48, 0.09), Vector3.ZERO, -1.0, 10)
+	_box(u, m_main, Vector3(0.09, 0.44, 0.22), Vector3(0.12 * s, -0.44, 0), Vector3.ZERO, 0.03, Vector2(1, 1.25))
+	var f := _part("fore_" + n)
+	_joint(f, 0.16, 0.28, Vector3.ZERO)
+	_rod(f, m_frame, 0.095, 0.88, Vector3(0, -0.46, 0), Vector3.ZERO, -1.0, 12)
+	_box(f, m_main, Vector3(0.26, 0.66, 0.28), Vector3(0.05 * s, -0.50, 0.02), Vector3.ZERO, 0.05, Vector2(1.35, 1.3))
+	# 팔꿈치 뒤로 길게 빠지는 날
+	_box(f, m_sub, Vector3(0.05, 0.92, 0.20), Vector3(0.12 * s, -0.10, -0.24), Vector3(-12, 0, 0), 0.02, Vector2(0.8, 0.2), Vector2(0, -0.10))
+	_box(f, m_glow, Vector3(0.02, 0.40, 0.03), Vector3(0.205 * s, -0.48, 0.03), Vector3(0, 0, 4 * s), 0.006)
+	_rod(f, m_steel, 0.03, 0.52, Vector3(-0.12 * s, -0.62, 0.06), Vector3.ZERO, -1.0, 10)
+	_hand(_part("fist_" + n), s, 0.84)
+
+func _swift_leg(s: int, n: String) -> void:
+	var t := _part("thigh_" + n)
+	_joint(t, 0.18, 0.28, Vector3.ZERO)
+	_rod(t, m_frame, 0.10, 1.0, Vector3(0, -0.56, 0), Vector3.ZERO, -1.0, 12)
+	_box(t, m_main, Vector3(0.22, 0.68, 0.28), Vector3(0.05 * s, -0.46, 0.06), Vector3(-3, 0, 0), 0.05, Vector2(1.55, 1.45))
+	_box(t, m_sub, Vector3(0.11, 0.46, 0.04), Vector3(0.05 * s, -0.44, 0.255), Vector3(-9, 0, 0), 0.015, Vector2(1.8, 1))
+	_rod(t, m_steel, 0.035, 0.66, Vector3(0, -0.74, -0.15), Vector3(8, 0, 0), -1.0, 10)
+	var k := _part("shin_" + n)
+	_joint(k, 0.17, 0.32, Vector3.ZERO)
+	# 무릎에서 위로 솟는 창날
+	_box(k, m_main, Vector3(0.22, 0.56, 0.13), Vector3(0, 0.10, 0.23), Vector3(6, 0, 0), 0.04, Vector2(0.18, 0.4))
+	_rod(k, m_frame, 0.10, 1.06, Vector3(0, -0.58, 0), Vector3.ZERO, -1.0, 12)
+	_box(k, m_main, Vector3(0.20, 0.88, 0.22), Vector3(0, -0.60, 0.10), Vector3(-2, 0, 0), 0.05, Vector2(1.6, 1.4))
+	_box(k, m_glow, Vector3(0.03, 0.36, 0.02), Vector3(0, -0.52, 0.243), Vector3(-5, 0, 0), 0.006)
+	# 종아리 보조 추진기
+	_box(k, m_main, Vector3(0.18, 0.54, 0.22), Vector3(0, -0.36, -0.24), Vector3(16, 0, 0), 0.05, Vector2(0.8, 0.5))
+	_rod(k, m_frame, 0.10, 0.14, Vector3(0, -0.66, -0.34), Vector3(16, 0, 0), 0.07, 12)
+	_rod(k, m_glow, 0.065, 0.15, Vector3(0, -0.665, -0.342), Vector3(16, 0, 0), 0.05, 12)
+	_box(k, m_sub, Vector3(0.035, 0.66, 0.24), Vector3(0.15 * s, -0.46, -0.08), Vector3(14, 0, 0), 0.012, Vector2(1, 0.4))
+	var f := _part("foot_" + n)
+	_joint(f, 0.12, 0.26, Vector3.ZERO)
+	# 앞코가 길고 뒤꿈치가 들린 발
+	_box(f, m_frame, Vector3(0.24, 0.10, 0.66), Vector3(0, -0.29, 0.30), Vector3.ZERO, 0.03, Vector2(0.9, 0.9))
+	_box(f, m_main, Vector3(0.28, 0.26, 0.74), Vector3(0, -0.14, 0.26), Vector3(10, 0, 0), 0.05, Vector2(0.5, 0.35), Vector2(0, -0.20))
+	_box(f, m_sub, Vector3(0.10, 0.08, 0.34), Vector3(0, -0.27, 0.70), Vector3.ZERO, 0.025, Vector2(0.5, 0.5), Vector2(0, -0.06))
+	_box(f, m_main, Vector3(0.05, 0.40, 0.10), Vector3(0, -0.14, -0.22), Vector3(-18, 0, 0), 0.02, Vector2(2.4, 1.5))
+
+# ---- 중장형: 어깨가 머리보다 높은 떡 벌어진 몸통, 통나무 같은 팔다리, 등에는 가로 보일러
+func _heavy_hips() -> void:
+	var h := _part("hips")
+	_box(h, m_frame, Vector3(1.00, 0.44, 0.70), Vector3(0, 0.02, 0), Vector3.ZERO, 0.08)
+	_box(h, m_main, Vector3(0.46, 0.60, 0.22), Vector3(0, -0.12, 0.44), Vector3(6, 0, 0), 0.06, Vector2(1.5, 1.1))
+	_box(h, m_sub, Vector3(0.40, 0.12, 0.08), Vector3(0, 0.06, 0.565), Vector3(6, 0, 0), 0.025)
+	_box(h, m_main, Vector3(0.90, 0.48, 0.20), Vector3(0, -0.08, -0.42), Vector3(-8, 0, 0), 0.06, Vector2(1.15, 1))
+	for s in [1, -1]:
+		_box(h, m_main, Vector3(0.20, 0.60, 0.74), Vector3(0.92 * s, -0.10, 0), Vector3(0, 0, 14 * s), 0.06, Vector2(1, 0.85))
+		for z in [-0.22, 0.22]: _rod(h, m_steel, 0.05, 0.05, Vector3(1.03 * s, -0.02, z), Vector3(0, 0, 90 + 14 * s), -1.0, 6)
+	var w := _part("waist")
+	for i in 3: _box(w, m_frame, Vector3(1.02 + i * 0.05, 0.13, 0.74), Vector3(0, -0.08 + i * 0.15, 0), Vector3.ZERO, 0.045)
+	for s in [1, -1]: _rod(w, m_steel, 0.075, 0.50, Vector3(0.40 * s, 0.08, 0.36), Vector3(0, 0, -6 * s))
+
+func _heavy_chest() -> void:
+	var c := _part("chest")
+	_lights(c)
+	_box(c, m_frame, Vector3(1.34, 1.04, 1.00), Vector3(0, 0.60, -0.02), Vector3.ZERO, 0.12, Vector2(1.2, 1.0))
+	# 전차 앞면 같은 한 장짜리 경사 장갑. 코어는 그 안쪽 깊이 박혀 있다
+	_box(c, m_main, Vector3(1.30, 0.40, 0.30), Vector3(0, 0.30, 0.48), Vector3(16, 0, 0), 0.07, Vector2(1.12, 1))
+	_box(c, m_sub, Vector3(0.90, 0.10, 0.10), Vector3(0, 0.30, 0.645), Vector3(16, 0, 0), 0.03)
+	_rod(c, m_frame, 0.33, 0.26, Vector3(0, 0.80, 0.54), Vector3(86, 0, 0), -1.0, 8)
+	_rod(c, m_steel, 0.27, 0.28, Vector3(0, 0.80, 0.55), Vector3(86, 0, 0), -1.0, 8)
+	_rod(c, m_glow, 0.17, 0.30, Vector3(0, 0.80, 0.55), Vector3(86, 0, 0), -1.0, 8)
+	for x in [-0.10, 0.10]: _box(c, m_frame, Vector3(0.05, 0.52, 0.05), Vector3(x, 0.80, 0.72), Vector3(-4, 0, 0), 0.015)
+	_box(c, m_main, Vector3(1.10, 0.20, 0.42), Vector3(0, 1.16, 0.40), Vector3(22, 0, 0), 0.06, Vector2(0.9, 0.8))
+	for s in [1, -1]:
+		_box(c, m_main, Vector3(0.50, 0.62, 0.36), Vector3(0.60 * s, 0.80, 0.48), Vector3(-5, 12 * s, 0), 0.09, Vector2(1.05, 0.8))
+		for y in [0.62, 0.98]: _rod(c, m_steel, 0.045, 0.05, Vector3(0.66 * s, y, 0.665 - (y - 0.62) * 0.12), Vector3(85, 12 * s, 0), -1.0, 6)
+		_box(c, m_main, Vector3(0.16, 0.56, 0.66), Vector3(0.80 * s, 0.36, 0.0), Vector3(0, 0, -8 * s), 0.05)
+		_rod(c, m_frame, 0.32, 0.30, Vector3(0.88 * s, 0.98, 0), Vector3(0, 0, 90))
+		# 굵고 짧은 배기통
+		_rod(c, m_frame, 0.15, 0.44, Vector3(0.34 * s, 1.30, -0.66), Vector3(-12, 0, 0), 0.17, 14)
+		_rod(c, m_steel, 0.12, 0.46, Vector3(0.34 * s, 1.31, -0.66), Vector3(-12, 0, 0), -1.0, 14)
+		# 작은 추진기
+		_rod(c, m_frame, 0.17, 0.24, Vector3(0.40 * s, 0.22, -0.70), Vector3(20, 0, 0), 0.13, 14)
+		_rod(c, m_glow, 0.11, 0.25, Vector3(0.40 * s, 0.215, -0.705), Vector3(20, 0, 0), -1.0, 14)
+		_jet(c, 0.11, 0.55, Vector3(0.40 * s, -0.10, -0.83), Vector3(20, 0, 0))
+	# 가로로 얹힌 보일러
+	_rod(c, m_main, 0.34, 1.10, Vector3(0, 0.82, -0.66), Vector3(0, 0, 90), -1.0, 16)
+	for x in [-0.58, 0.58]: _rod(c, m_frame, 0.28, 0.14, Vector3(x, 0.82, -0.66), Vector3(0, 0, 90), -1.0, 16)
+	for x in [-0.30, 0.30]: _rod(c, m_sub, 0.355, 0.09, Vector3(x, 0.82, -0.66), Vector3(0, 0, 90), -1.0, 16)
+
+func _heavy_head() -> void:
+	# 목 없이 어깨 사이에 파묻힌 납작한 머리. 두꺼운 챙 밑에 작은 등이 세 개
+	var h := _part("head")
+	_box(h, m_frame, Vector3(0.62, 0.26, 0.56), Vector3(0, -0.06, -0.02), Vector3.ZERO, 0.07)
+	_box(h, m_main, Vector3(0.78, 0.18, 0.74), Vector3(0, 0.13, 0.0), Vector3(5, 0, 0), 0.06, Vector2(0.66, 0.62), Vector2(0, -0.08))
+	_box(h, m_main, Vector3(0.64, 0.13, 0.12), Vector3(0, -0.155, 0.26), Vector3(-8, 0, 0), 0.04, Vector2(1.05, 1))
+	for x in [-0.17, 0.0, 0.17]:
+		_rod(h, m_steel, 0.062, 0.06, Vector3(x, -0.02, 0.26), Vector3(90, 0, 0), -1.0, 12)
+		_rod(h, m_glow, 0.043, 0.08, Vector3(x, -0.02, 0.265), Vector3(90, 0, 0), -1.0, 12)
+	_box(h, m_sub, Vector3(0.16, 0.05, 0.48), Vector3(0, 0.235, -0.04), Vector3(5, 0, 0), 0.02, Vector2(0.8, 0.8))
+
+func _heavy_arm(s: int, n: String) -> void:
+	var pa := _part("pauldron_" + n)
+	# 귀까지 올라오는 벽돌 어깨
+	_box(pa, m_main, Vector3(0.88, 0.74, 1.00), Vector3(0.28 * s, 0.20, -0.14), Vector3(0, 0, -6 * s), 0.14, Vector2(0.74, 0.76), Vector2(-0.04 * s, 0))
+	_box(pa, m_main, Vector3(0.20, 0.40, 0.84), Vector3(0.70 * s, -0.14, -0.14), Vector3(0, 0, 10 * s), 0.06)
+	_box(pa, m_sub, Vector3(0.10, 0.24, 0.58), Vector3(0.80 * s, -0.12, -0.14), Vector3(0, 0, 10 * s), 0.035)
+	_box(pa, m_frame, Vector3(0.46, 0.07, 0.54), Vector3(0.20 * s, 0.565, -0.14), Vector3(0, 0, -6 * s), 0.025)
+	for z in [-0.44, 0.16]: _rod(pa, m_steel, 0.055, 0.06, Vector3(0.655 * s, 0.17, z), Vector3(0, 0, 90 + 10 * s), -1.0, 6)
+	var u := _part("upper_" + n)
+	_joint(u, 0.28, 0.46, Vector3.ZERO)
+	_rod(u, m_frame, 0.23, 0.74, Vector3(0, -0.46, 0))
+	_box(u, m_main, Vector3(0.50, 0.42, 0.54), Vector3(0.05 * s, -0.50, 0), Vector3.ZERO, 0.08, Vector2(1.08, 1.08))
+	var f := _part("fore_" + n)
+	_joint(f, 0.26, 0.56, Vector3.ZERO)
+	_rod(f, m_frame, 0.24, 0.84, Vector3(0, -0.46, 0))
+	# 손목으로 갈수록 굵어지는 말뚝박기 팔
+	_box(f, m_main, Vector3(0.84, 0.62, 0.84), Vector3(0.04 * s, -0.50, 0), Vector3.ZERO, 0.13, Vector2(0.72, 0.72))
+	_box(f, m_sub, Vector3(0.14, 0.40, 0.52), Vector3(0.42 * s, -0.50, 0), Vector3(0, 0, -11 * s), 0.045, Vector2(1, 0.75))
+	_box(f, m_glow, Vector3(0.03, 0.05, 0.36), Vector3(0.495 * s, -0.56, 0), Vector3(0, 0, -11 * s), 0.008)
+	for z in [-0.28, 0.28]:
+		_rod(f, m_frame, 0.11, 0.44, Vector3(-0.32 * s, -0.32, z), Vector3.ZERO, -1.0, 14)
+		_rod(f, m_steel, 0.07, 0.60, Vector3(-0.32 * s, -0.56, z), Vector3.ZERO, -1.0, 12)
+	_box(f, m_frame, Vector3(0.66, 0.10, 0.68), Vector3(0.03 * s, -0.84, 0), Vector3.ZERO, 0.035)
+	_hand(_part("fist_" + n), s, 1.42)
+
+func _heavy_leg(s: int, n: String) -> void:
+	var t := _part("thigh_" + n)
+	_joint(t, 0.30, 0.50, Vector3.ZERO)
+	_rod(t, m_frame, 0.24, 0.94, Vector3(0, -0.56, 0))
+	_box(t, m_main, Vector3(0.66, 0.72, 0.70), Vector3(0.06 * s, -0.50, 0.03), Vector3.ZERO, 0.11, Vector2(1.06, 1.04))
+	_box(t, m_sub, Vector3(0.34, 0.30, 0.07), Vector3(0.06 * s, -0.50, 0.395), Vector3.ZERO, 0.025)
+	var k := _part("shin_" + n)
+	_joint(k, 0.28, 0.60, Vector3.ZERO)
+	_box(k, m_main, Vector3(0.52, 0.44, 0.24), Vector3(0, 0.02, 0.35), Vector3(-4, 0, 0), 0.08, Vector2(0.82, 0.8))
+	_box(k, m_sub, Vector3(0.26, 0.14, 0.06), Vector3(0, 0.03, 0.475), Vector3(-4, 0, 0), 0.025)
+	_rod(k, m_frame, 0.24, 1.0, Vector3(0, -0.58, 0))
+	_box(k, m_main, Vector3(0.82, 0.80, 0.84), Vector3(0.02 * s, -0.70, 0.02), Vector3.ZERO, 0.13, Vector2(0.76, 0.78))
+	_box(k, m_main, Vector3(0.40, 0.66, 0.16), Vector3(0.02 * s, -0.68, 0.42), Vector3(-7, 0, 0), 0.05, Vector2(0.9, 1))
+	_box(k, m_glow, Vector3(0.22, 0.05, 0.02), Vector3(0.02 * s, -0.56, 0.492), Vector3(-7, 0, 0), 0.006)
+	for x in [-0.26, 0.26]: _rod(k, m_steel, 0.065, 0.50, Vector3(x, -0.40, -0.34), Vector3(-6, 0, 0), -1.0, 12)
+	var f := _part("foot_" + n)
+	_joint(f, 0.20, 0.56, Vector3.ZERO)
+	_box(f, m_frame, Vector3(0.84, 0.14, 1.20), Vector3(0, -0.27, 0.10), Vector3.ZERO, 0.035)
+	_box(f, m_main, Vector3(0.80, 0.28, 0.56), Vector3(0, -0.10, 0.28), Vector3.ZERO, 0.08, Vector2(0.8, 0.6), Vector2(0, -0.12))
+	for x in [-0.27, 0.0, 0.27]: _box(f, m_main, Vector3(0.25, 0.20, 0.30), Vector3(x, -0.20, 0.66), Vector3.ZERO, 0.06, Vector2(0.9, 0.6), Vector2(0, -0.05))
+	_box(f, m_main, Vector3(0.66, 0.30, 0.30), Vector3(0, -0.14, -0.36), Vector3.ZERO, 0.08, Vector2(0.85, 0.75))
+	_box(f, m_sub, Vector3(0.09, 0.20, 0.50), Vector3(0.42 * s, -0.12, 0.02), Vector3.ZERO, 0.03, Vector2(1, 0.7))
+
+## 크기만 다른 주먹. 손 관절이 원점이고 k는 표준형 주먹에 대한 배율이다
+func _hand(h: Node3D, s: int, k: float) -> void:
+	_box(h, m_frame, Vector3(0.36, 0.34, 0.44) * k, Vector3(0, -0.05, 0) * k, Vector3.ZERO, 0.06 * k)
+	_box(h, m_main, Vector3(0.14, 0.34, 0.46) * k, Vector3(0.19 * s, -0.07, 0) * k, Vector3.ZERO, 0.04 * k)
+	for i in 4:
+		var z := -0.172 + i * 0.115
+		_box(h, m_steel, Vector3(0.22, 0.13, 0.100) * k, Vector3(0.06 * s, -0.27, z) * k, Vector3.ZERO, 0.03 * k)
+		_box(h, m_frame, Vector3(0.13, 0.20, 0.095) * k, Vector3(-0.10 * s, -0.20, z) * k, Vector3.ZERO, 0.03 * k)
+		_box(h, m_frame, Vector3(0.10, 0.15, 0.090) * k, Vector3(-0.20 * s, -0.08, z) * k, Vector3.ZERO, 0.03 * k)
+	_box(h, m_frame, Vector3(0.16, 0.22, 0.12) * k, Vector3(-0.14 * s, -0.10, 0.25) * k, Vector3(30, 0, 0), 0.035 * k)
+	_box(h, m_sub, Vector3(0.12, 0.12, 0.50) * k, Vector3(0.23 * s, -0.26, 0) * k, Vector3.ZERO, 0.04 * k)
