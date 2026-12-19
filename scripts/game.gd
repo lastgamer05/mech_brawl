@@ -12,6 +12,7 @@ var auto: Brain                 # 자동 시연용(평소에는 없음)
 var fx: Fx
 var hud: Hud
 var cam: Camera3D
+static var my_kind := "std"     # 다시 하기(R)를 해도 고른 유형이 남는다
 var started := false
 var over := false
 var aim_v := Vector2(0, 60)     # 마우스를 쌓아 만든 방향
@@ -26,14 +27,9 @@ func _ready() -> void:
 	randomize()
 	var arena := Arena.new()
 	add_child(arena)
-	me = _make(Vector3(0, 0, -3.2), 0.0, Color(0.66, 0.25, 0.04), Color(0.72, 0.68, 0.58), Color(0.25, 0.95, 0.80))
-	foe = _make(Vector3(0, 0, 3.2), PI, Color(0.13, 0.14, 0.165), Color(0.72, 0.74, 0.08), Color(1.0, 0.16, 0.10))
-	me.foe = foe
-	me.near_cam = true
-	foe.foe = me
 	brain = Brain.new()
-	brain.me = foe
 	brain.game = self
+	_line_up(my_kind, Kinds.ORDER.pick_random())
 	cam = Camera3D.new()
 	add_child(cam)
 	fx = Fx.new()
@@ -47,8 +43,25 @@ func _ready() -> void:
 	_camera(1.0, true)
 	if "--demo" in OS.get_cmdline_user_args(): _demo()
 
-func _make(at: Vector3, yaw: float, a: Color, b: Color, g: Color) -> Fighter:
+## 두 로봇을 새로 세운다. 시작하기 전에만 부른다
+func _line_up(mine: String, theirs: String) -> void:
+	for f in [me, foe]: if f: f.free()
+	me = _make(mine, Vector3(0, 0, -3.2), 0.0, Color(0.66, 0.25, 0.04), Color(0.72, 0.68, 0.58), Color(0.25, 0.95, 0.80))
+	foe = _make(theirs, Vector3(0, 0, 3.2), PI, Color(0.13, 0.14, 0.165), Color(0.72, 0.74, 0.08), Color(1.0, 0.16, 0.10))
+	me.foe = foe
+	me.near_cam = true
+	foe.foe = me
+	brain.me = foe
+
+## 시작 화면에서 내 유형을 고른다
+func pick(k: String) -> void:
+	if started or k == my_kind: return
+	my_kind = k
+	_line_up(k, foe.kind)
+
+func _make(kind: String, at: Vector3, yaw: float, a: Color, b: Color, g: Color) -> Fighter:
 	var f := Fighter.new()
+	f.kind = kind
 	f.paint_main = a
 	f.paint_sub = b
 	f.glow = g
@@ -69,6 +82,12 @@ func begin() -> void:
 
 # ---------------------------------------------------------------- 입력
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and not started:
+		var i := Kinds.ORDER.find(my_kind)
+		match e.physical_keycode:
+			KEY_1, KEY_2, KEY_3: pick(Kinds.ORDER[e.physical_keycode - KEY_1])
+			KEY_A, KEY_LEFT: pick(Kinds.ORDER[posmod(i - 1, 3)])
+			KEY_D, KEY_RIGHT: pick(Kinds.ORDER[posmod(i + 1, 3)])
 	if e is InputEventKey and e.pressed and not e.echo:
 		match e.physical_keycode:
 			KEY_ESCAPE: Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

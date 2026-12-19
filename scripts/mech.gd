@@ -6,6 +6,7 @@ extends Node3D
 
 signal impact(move: StringName)
 
+@export_enum("std", "swift", "heavy") var kind := "std"   # 생김새. 트리에 넣기 전에 정한다
 @export var paint_main := Color(0.66, 0.25, 0.04):
 	set(v):
 		paint_main = v
@@ -278,7 +279,8 @@ func _repaint() -> void: # export 값이 바뀔 때마다 다시 칠한다
 # ---------------------------------------------------------------- 조립
 # 작은 판 수백 개를 부위마다 두 메시(장갑, 발광)로 합친다. 합친 메시는 로봇끼리 나눠 쓴다.
 # 장갑 메시는 부위 노드의 직계 자식이고 material_override가 m_main이다(fighter.gd의 show_harm이 여기에 harm을 넣는다).
-static var _baked := {}          # 부위 이름 -> [장갑 메시, 발광 메시]
+static var _baked_kinds := {}    # 유형 -> 부위 이름 -> [장갑 메시, 발광 메시]
+var _baked := {}                 # 내 유형의 메시. 비어 있으면 새로 굽는다
 var _batch := {}                 # 부위 노드 -> [장갑 Batch, 발광 Batch]
 
 func _part(n: String) -> Node3D:
@@ -317,6 +319,7 @@ func _joint(to: Node3D, r: float, w: float, pos: Vector3) -> void:
 	_rod(to, m_frame, r * 0.34, w + 0.08, pos, Vector3(0, 0, 90), -1.0, 6)
 
 func _build() -> void:
+	_baked = _baked_kinds.get(kind, {})
 	_build_hips()
 	_build_chest()
 	_build_head()
@@ -327,6 +330,7 @@ func _build() -> void:
 		var made := {}
 		for x in _batch: made[String(x.name)] = _batch[x].map(func(b): return b.commit() if b.v.size() else null)
 		_baked = made
+		_baked_kinds[kind] = made
 		_batch.clear()
 	for k in _baked:
 		if _baked[k][0]: _add(part[k], _baked[k][0], m_main, Vector3.ZERO)
